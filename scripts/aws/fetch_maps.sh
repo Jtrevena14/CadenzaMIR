@@ -36,7 +36,8 @@ while IFS= read -r url || [ -n "$url" ]; do
     wget -c "${auth[@]}" -O "$ZIP_DIR/$name" "$url"
     unzip -n -q "$ZIP_DIR/$name" -x '*/ISOL/*' -d "$MAPS_DIR"
     # Some MAPS piano zips contain an inner zip per piano; extract those the same way.
-    find "$MAPS_DIR" -name '*.zip' -print0 | while IFS= read -r -d '' inner; do
+    # Skip .done/, whose empty marker files are also named *.zip.
+    find "$MAPS_DIR" -path "$MAPS_DIR/.done" -prune -o -name '*.zip' -print0 | while IFS= read -r -d '' inner; do
         unzip -n -q "$inner" -x '*/ISOL/*' -d "$(dirname "$inner")" && rm -f "$inner"
     done
     rm -f "$ZIP_DIR/$name"
