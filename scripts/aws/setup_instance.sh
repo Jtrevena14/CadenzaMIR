@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One-time setup on a fresh EC2 GPU instance (Deep Learning AMI, Ubuntu 22.04).
-#   bash setup_instance.sh            (clones into ~/WaveScore, branch dev)
+#   bash setup_instance.sh            (clones into ~/CadenzaMIR, branch dev)
 # Re-running is safe: it pulls the repo and skips anything already in place.
 set -euo pipefail
 
-REPO_URL=${REPO_URL:-https://github.com/Jtrevena14/WaveScore.git}
+REPO_URL=${REPO_URL:-https://github.com/Jtrevena14/CadenzaMIR.git}
 BRANCH=${BRANCH:-dev}
-REPO_DIR=${REPO_DIR:-$HOME/WaveScore}
+REPO_DIR=${REPO_DIR:-$HOME/CadenzaMIR}
 CHECKPOINT_URL="https://zenodo.org/record/4034264/files/CRNN_note_F1%3D0.9677_pedal_F1%3D0.9186.pth?download=1"
 
 # Data folder on the EBS root volume (persists across stop/start).

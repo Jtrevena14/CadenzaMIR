@@ -87,15 +87,15 @@ Lowering ByteDance's `onset_threshold`, for example from 0.3 to 0.15–0.2, woul
 
 1. **Budget**: Billing → Budgets, create one with an email alert at about $25.
 2. **GPU quota**: Service Quotas → EC2 → *Running On-Demand G and VT instances*. Set it to **at least 4 vCPUs** in your region; g4dn.xlarge uses 4. New accounts start at 0.
-3. **S3 bucket**: for example `wavescore-maps-<suffix>`, in the same region as the instance. Block all public access, and leave versioning off.
-4. **IAM role** `wavescore-ec2`, trusted entity EC2, with an inline policy limited to the bucket:
+3. **S3 bucket**: for example `cadenzamir-maps-jt2026`, in the same region as the instance. Block all public access, and leave versioning off.
+4. **IAM role** `cadenzamir-s3`, trusted entity EC2, with an inline policy limited to the bucket:
    ```json
    {"Version": "2012-10-17", "Statement": [
-     {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::wavescore-maps-<suffix>"},
-     {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::wavescore-maps-<suffix>/*"}
+     {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::cadenzamir-maps-jt2026"},
+     {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::cadenzamir-maps-jt2026/*"}
    ]}
    ```
-5. **Key pair**: `mri-training`, with the private key at `C:\Users\<you>\.ssh\mri-training.pem`.
+5. **Key pair**: `cadenzamir`, with the private key at `C:\Users\<you>\.ssh\cadenzamir.pem`.
 
 ## 1. Launch the instance
 
@@ -103,16 +103,16 @@ Lowering ByteDance's `onset_threshold`, for example from 0.3 to 0.15–0.2, woul
 - **Type**: g4dn.xlarge, on-demand.
 - **Storage**: root gp3, 130 GiB. The instance also has a 125 GB local NVMe at `/opt/dlami/nvme`. It is wiped on stop, so `fetch_maps.sh` uses it only for the zips.
 - **Security group**: SSH (22) from *My IP* only.
-- **Advanced → IAM instance profile**: `wavescore-ec2`.
-- **Key pair**: `mri-training`.
+- **Advanced → IAM instance profile**: `cadenzamir-s3`.
+- **Key pair**: `cadenzamir`.
 
 Connect from PowerShell:
 ```powershell
-ssh -i "$HOME\.ssh\mri-training.pem" ubuntu@<public-dns>
+ssh -i "$HOME\.ssh\cadenzamir.pem" ubuntu@<public-dns>
 ```
 If ssh says the key's permissions are too open, run this once:
 ```powershell
-icacls "$HOME\.ssh\mri-training.pem" /inheritance:r /grant:r "$($env:USERNAME):R"
+icacls "$HOME\.ssh\cadenzamir.pem" /inheritance:r /grant:r "$($env:USERNAME):R"
 ```
 On the instance, run everything inside `tmux`, so jobs survive a dropped connection. Reattach with `tmux attach`.
 
@@ -120,8 +120,8 @@ On the instance, run everything inside `tmux`, so jobs survive a dropped connect
 
 ```bash
 tmux
-git clone -b dev https://github.com/Jtrevena14/WaveScore.git ~/WaveScore
-bash ~/WaveScore/scripts/aws/setup_instance.sh
+git clone -b dev https://github.com/Jtrevena14/CadenzaMIR.git ~/CadenzaMIR
+bash ~/CadenzaMIR/scripts/aws/setup_instance.sh
 ```
 It should print the T4 from `nvidia-smi` and `cuda True`.
 
@@ -129,11 +129,11 @@ It should print the T4 from `nvidia-smi` and `cuda True`.
 
 Put the direct zip URLs, one per line, in `~/urls.txt`. For example, copy the file over with `scp -i ... urls.txt ubuntu@<dns>:~`. Then run:
 ```bash
-cd ~/WaveScore
+cd ~/CadenzaMIR
 # MAPS_USER=... MAPS_PASSWORD=...   if the source needs a login
-bash scripts/aws/fetch_maps.sh ~/urls.txt s3://wavescore-maps-<suffix>/MAPS
+bash scripts/aws/fetch_maps.sh ~/urls.txt s3://cadenzamir-maps-jt2026/MAPS
 ```
-On a later fresh instance, skip the download and run `bash scripts/aws/restore_maps.sh s3://wavescore-maps-<suffix>/MAPS` instead.
+On a later fresh instance, skip the download and run `bash scripts/aws/restore_maps.sh s3://cadenzamir-maps-jt2026/MAPS` instead.
 
 ## 4. Train
 
@@ -143,7 +143,7 @@ LIMIT=3 bash scripts/aws/run_training.sh
 ```
 Then run the full workflow:
 ```bash
-bash scripts/aws/run_training.sh s3://wavescore-maps-<suffix>
+bash scripts/aws/run_training.sh s3://cadenzamir-maps-jt2026
 ```
 The steps, each logged to `logs/<step>.log`, all use `--scheme maps-full`. See [How the pipeline works](#how-the-pipeline-works) for what each one does.
 
@@ -161,9 +161,9 @@ Memory: step 4 keeps all the training and validation patches in RAM. They take a
 
 ```powershell
 cd "C:\Users\<you>\Desktop\SheetCreator"
-$k = "$HOME\.ssh\mri-training.pem"; $h = "ubuntu@<public-dns>"
-scp -i $k "${h}:~/WaveScore/models/note_filter_piano.pt" "${h}:~/WaveScore/models/note_filter_piano.joblib" "${h}:~/WaveScore/models/filter_settings_piano.json" models\
-scp -i $k -r "${h}:~/WaveScore/logs" .
+$k = "$HOME\.ssh\cadenzamir.pem"; $h = "ubuntu@<public-dns>"
+scp -i $k "${h}:~/CadenzaMIR/models/note_filter_piano.pt" "${h}:~/CadenzaMIR/models/note_filter_piano.joblib" "${h}:~/CadenzaMIR/models/filter_settings_piano.json" models\
+scp -i $k -r "${h}:~/CadenzaMIR/logs" .
 ```
 `python transcribe.py testmp3/2-5-1.mp3 --model piano` now picks up the CNN filter through `--filter auto`.
 

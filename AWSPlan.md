@@ -7,7 +7,7 @@
  So we will do all of it in AWS:
  - An EC2 GPU instance with a 150 GB EBS volume downloads MAPS straight from its direct URLs, so nothing passes through the local PC.
  - It backs the extracted data up to S3, runs every training step, and sends back only the small model files.
- - The code comes from GitHub (Jtrevena14/WaveScore).
+ - The code comes from GitHub (Jtrevena14/CadenzaMIR).
 
  Deliverables (repo changes)
 
@@ -26,9 +26,9 @@
 
  1. Billing: create a Budget with an email alert at about $25, under Billing → Budgets.
  2. GPU quota: go to Service Quotas → EC2 → Running On-Demand G and VT instances and request 8 vCPUs in us-east-1. New accounts start at 0, and approval can take hours to a day.
- 3. S3 bucket: create e.g. wavescore-maps-<suffix> in us-east-1. Keep it private (block all public access) and turn off versioning.
- 4. IAM role: create wavescore-ec2 for EC2, with S3 read/write on that bucket only. The instance then uses S3 without any access keys stored on it.
- 5. Key pair: create wavescore.pem and keep it in C:\Users\<you>\.ssh\. Windows OpenSSH is already installed.
+ 3. S3 bucket: create e.g. cadenzamir-maps-jt2026 in us-east-1. Keep it private (block all public access) and turn off versioning.
+ 4. IAM role: create cadenzamir-s3 for EC2, with S3 read/write on that bucket only. The instance then uses S3 without any access keys stored on it.
+ 5. Key pair: create cadenzamir.pem and keep it in C:\Users\<you>\.ssh\. Windows OpenSSH is already installed.
 
  1. Launch the instance
 
@@ -36,5 +36,5 @@
  - Type: g4dn.2xlarge: a T4 GPU, 8 vCPU and 32 GB RAM, about $0.75/h on-demand. The 8 cores make CQT fast, and 32 GB holds all patches in memory.
  - Storage: root gp3 150 GB. That covers the AMI (about 50 GB), one zip at a time, about 30 GB of extracted MAPS without ISOL, and caches of about 10 GB.
  - Security group: SSH (22) from My IP only.
- - IAM instance profile: wavescore-ec2.
- - Connect: ssh -i ~/.ssh/wavescore.pem ubuntu@<public-dns>, then run tmux so jobs survive a dropped connection.
+ - IAM instance profile: cadenzamir-s3.
+ - Connect: ssh -i ~/.ssh/cadenzamir.pem ubuntu@<public-dns>, then run tmux so jobs survive a dropped connection.

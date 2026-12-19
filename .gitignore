@@ -1,0 +1,2 @@
+# Large model checkpoints (setup_instance.sh downloads them)
+models/*.pth
