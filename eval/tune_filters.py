@@ -8,7 +8,10 @@ and saves them to models/filter_settings_<backend>.json (used by --filter tuned 
 """
 
 import argparse
+import multiprocessing
+import os
 import random
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
 
 from backends import BACKENDS
@@ -45,6 +48,30 @@ def f1_of(data, settings):
     return total
 
 
+_worker_data = None
+
+
+def _init_worker(data):
+    global _worker_data
+    _worker_data = data
+
+
+def _score_trial(settings):
+    return f1_of(_worker_data, settings)
+
+
+def score_trials(data, candidates, workers):
+    """Yield (index, settings, Counts) for each candidate, scoring them in parallel."""
+    if workers <= 1:
+        for i, settings in enumerate(candidates):
+            yield i, settings, f1_of(data, settings)
+        return
+    ctx = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(workers, mp_context=ctx, initializer=_init_worker, initargs=(data,)) as pool:
+        for i, (settings, counts) in enumerate(zip(candidates, pool.map(_score_trial, candidates))):
+            yield i, settings, counts
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--backend", choices=BACKENDS, required=True)
@@ -52,22 +79,27 @@ def main():
     parser.add_argument("--subset", nargs="+", choices=SUBSETS, default=["UCHO", "RAND", "MUS"])
     parser.add_argument("--limit", type=int, default=30, help="Files per piano and subset (default 30)")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--workers", type=int, default=os.cpu_count() or 1,
+                        help="Processes scoring trials in parallel (default: CPU count)")
     parser.add_argument("--maps", default=str(DEFAULT_ROOT))
     parser.add_argument("--cache", default=str(DEFAULT_CACHE), help="Raw-notes cache folder")
     parser.add_argument("--scheme", choices=SCHEMES, default=DEFAULT_SCHEME, help="Train/val/test split (eval/maps.py)")
     args = parser.parse_args()
 
     train = load_dataset(find_files(args.maps, args.subset, "train", args.limit, scheme=args.scheme), args.backend, args.cache)
-    print(f"Tuning on {len(train)} training files, {args.trials} trials")
+    print(f"Tuning on {len(train)} training files, {args.trials} trials, {args.workers} workers", flush=True)
 
     rng = random.Random(args.seed)
     candidates = [default_settings(args.backend)] + [random_settings(rng) for _ in range(args.trials)]
     best, best_counts = None, None
-    for i, settings in enumerate(candidates):
-        counts = f1_of(train, settings)
+    # pool.map yields in trial order, so the result matches a serial run exactly.
+    for i, settings, counts in score_trials(train, candidates, args.workers):
         if best_counts is None or counts.f1 > best_counts.f1:
             best, best_counts = settings, counts
-            print(f"  trial {i:>4}: F1 {counts.f1:.3f} (P {counts.precision:.3f}, R {counts.recall:.3f})  {asdict(settings)}")
+            print(f"  trial {i:>4}: F1 {counts.f1:.3f} (P {counts.precision:.3f}, R {counts.recall:.3f})  {asdict(settings)}",
+                  flush=True)
+        if (i + 1) % 20 == 0:
+            print(f"  {i + 1}/{len(candidates)} trials done", flush=True)
 
     report = {"train_f1": round(best_counts.f1, 4)}
     for split in ("val", "test"):
@@ -75,7 +107,7 @@ def main():
         if files:
             counts = f1_of(load_dataset(files, args.backend, args.cache), best)
             report[f"{split}_f1"] = round(counts.f1, 4)
-            print(f"{split}: F1 {counts.f1:.3f} (P {counts.precision:.3f}, R {counts.recall:.3f})")
+            print(f"{split}: F1 {counts.f1:.3f} (P {counts.precision:.3f}, R {counts.recall:.3f})", flush=True)
 
     path = tuned_settings_path(args.backend)
     save_settings(path, best, backend=args.backend, trials=args.trials, **report)

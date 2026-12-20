@@ -9,6 +9,8 @@ visualizer. Keep the two in sync: same settings, defaults and step order.
 from dataclasses import dataclass, replace
 from typing import Optional
 
+import numpy as np
+
 # Semitone offsets of the strongest overtones above a fundamental:
 # octave, octave + fifth, two octaves, two octaves + major third.
 HARMONIC_INTERVALS = (12, 19, 24, 28)
@@ -73,19 +75,29 @@ def merge_fragments(notes, gap):
     return sorted(merged, key=lambda n: n.start)
 
 
+def _columns(notes):
+    """Start, stop, midi and amplitude arrays for notes already sorted by start."""
+    starts = np.array([n.start for n in notes], dtype=float)
+    stops = np.array([n.stop for n in notes], dtype=float)
+    midis = np.array([n.midi for n in notes], dtype=int)
+    amps = np.array([n.amplitude for n in notes], dtype=float)
+    return starts, stops, midis, amps
+
+
 def drop_relatively_quiet(notes, ratio):
     """Drop notes much quieter than another note sounding at the same time."""
     notes = sorted(notes, key=lambda n: n.start)
+    if not notes:
+        return notes
+    starts, stops, _midis, amps = _columns(notes)
     kept = []
-    for note in notes:
-        quiet = False
-        for other in notes:
-            if other.start >= note.stop:
-                break
-            if other is not note and other.stop > note.start and note.amplitude < ratio * other.amplitude:
-                quiet = True
-                break
-        if not quiet:
+    for i, note in enumerate(notes):
+        # Only notes starting before this one stops can overlap it (notes are sorted by start).
+        hi = int(np.searchsorted(starts, note.stop, side="left"))
+        louder = (stops[:hi] > note.start) & (note.amplitude < ratio * amps[:hi])
+        if i < hi:
+            louder[i] = False
+        if not louder.any():
             kept.append(note)
     return kept
 
@@ -96,20 +108,22 @@ def suppress_harmonics(notes, ratio, onset_tolerance):
     at about the same time, since it is likely that note's overtone.
     """
     notes = sorted(notes, key=lambda n: n.start)
+    if not notes:
+        return notes
+    starts, _stops, midis, amps = _columns(notes)
+    harmonic = np.array(HARMONIC_INTERVALS)
+    pad = 1e-9  # widen the search window slightly; the exact test below decides
     kept = []
     for note in notes:
-        overtone = False
-        for other in notes:
-            if other.start > note.start + onset_tolerance:
-                break
-            if (
-                abs(other.start - note.start) <= onset_tolerance
-                and note.midi - other.midi in HARMONIC_INTERVALS
-                and note.amplitude < ratio * other.amplitude
-            ):
-                overtone = True
-                break
-        if not overtone:
+        lo = int(np.searchsorted(starts, note.start - onset_tolerance - pad, side="left"))
+        hi = int(np.searchsorted(starts, note.start + onset_tolerance + pad, side="right"))
+        window = slice(lo, hi)
+        overtone = (
+            (np.abs(starts[window] - note.start) <= onset_tolerance)
+            & np.isin(note.midi - midis[window], harmonic)
+            & (note.amplitude < ratio * amps[window])
+        )
+        if not overtone.any():
             kept.append(note)
     return kept
 
