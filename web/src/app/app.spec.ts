@@ -1,11 +1,18 @@
 import { TestBed } from '@angular/core/testing';
 import { App } from './app';
+import { ApiService, FilterOption } from './api.service';
 import { parseNotes, parseNotesFile } from './note';
 
 describe('App', () => {
   beforeEach(async () => {
+    const filters: FilterOption[] = [
+      { id: 'cnn', label: 'CNN weights', available: true },
+      { id: 'learned', label: 'Classifier weights', available: true },
+      { id: 'tuned', label: 'Tuned rules', available: false },
+    ];
     await TestBed.configureTestingModule({
       imports: [App],
+      providers: [{ provide: ApiService, useValue: { filters: async () => filters } }],
     }).compileComponents();
   });
 
@@ -18,7 +25,7 @@ describe('App', () => {
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('Piano Visualizer');
+    expect(compiled.querySelector('h1')?.textContent).toContain('piano checker');
   });
 
   it('should render all 88 piano keys', () => {
@@ -26,6 +33,17 @@ describe('App', () => {
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelectorAll('.key').length).toBe(88);
+  });
+
+  it('should offer one checkbox per filter, with CNN selected and missing models disabled', async () => {
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const boxes = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>('.model-choice input'),
+    );
+    expect(boxes.map((box) => box.checked)).toEqual([true, false, false]);
+    expect(boxes.map((box) => box.disabled)).toEqual([false, false, true]);
   });
 });
 

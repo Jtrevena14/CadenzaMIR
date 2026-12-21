@@ -1,5 +1,5 @@
 main {
-  max-width: 1000px;
+  max-width: 1100px;
   margin: 0 auto;
   padding: 16px;
   font-family: system-ui, sans-serif;
@@ -10,41 +10,71 @@ header {
   flex-wrap: wrap;
   align-items: center;
   gap: 16px;
+  margin-bottom: 12px;
 }
 
 h1 {
   margin: 0;
-  font-size: 1.6rem;
+  font-size: 1.5rem;
 }
 
-.file-name {
-  color: #555;
+.file-picker {
+  padding: 6px 12px;
+  border: 1px solid #888;
+  border-radius: 4px;
+  cursor: pointer;
 }
 
-.error {
-  color: #b00020;
+.file-picker input {
+  display: none;
 }
 
-.now-playing {
-  margin: 12px 0;
+.model-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  margin: 0 0 12px;
+}
+
+.model-choice label,
+.toggles label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.unavailable {
+  color: #aaa;
 }
 
 .muted {
   color: #888;
 }
 
-.controls {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
+.error {
+  color: #b00020;
 }
 
-.sound-toggle {
+.status,
+.summary,
+.now-playing {
+  margin: 8px 0;
+}
+
+.sep {
+  margin: 0 8px;
+  color: #aaa;
+}
+
+.controls,
+.toggles {
   display: flex;
   align-items: center;
-  gap: 4px;
-  white-space: nowrap;
+  gap: 14px;
+  margin: 8px 0;
 }
 
 .controls input[type='range'] {
@@ -54,6 +84,35 @@ h1 {
 .time {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  background: #ffc9c9;
+  border: 1px solid #b33a3a;
+}
+
+.chords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+}
+
+.chords li {
+  padding: 3px 8px;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.chords li.current {
+  background: #cfe2ff;
+  border-color: #7fb3ff;
 }
 
 .note-list {
@@ -69,7 +128,7 @@ h1 {
 .note-list li {
   display: flex;
   gap: 24px;
-  padding: 6px 12px;
+  padding: 5px 12px;
   cursor: pointer;
   border-bottom: 1px solid #eee;
 }
@@ -83,7 +142,7 @@ h1 {
 }
 
 .note-list li.removed {
-  color: #999;
+  color: #b33a3a;
 }
 
 .note-list li.removed .pitch {
@@ -92,7 +151,6 @@ h1 {
 
 .reason {
   margin-left: auto;
-  font-size: 0.85rem;
   font-style: italic;
 }
 

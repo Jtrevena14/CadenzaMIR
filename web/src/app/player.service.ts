@@ -9,6 +9,13 @@ export class PlayerService {
   private duration = 0;
   private frameId: number | null = null;
   private lastFrame = 0;
+  /** When set (e.g. the original audio is playing), time follows this clock instead of the frame timer. */
+  private clock: (() => number) | null = null;
+
+  setClock(clock: (() => number) | null): void {
+    this.clock = clock;
+    this.lastFrame = performance.now();
+  }
 
   play(duration: number): void {
     if (this.playing()) {
@@ -41,7 +48,7 @@ export class PlayerService {
   }
 
   private readonly tick = (now: number): void => {
-    const next = this.time() + (now - this.lastFrame) / 1000;
+    const next = this.clock ? this.clock() : this.time() + (now - this.lastFrame) / 1000;
     this.lastFrame = now;
 
     if (next >= this.duration) {

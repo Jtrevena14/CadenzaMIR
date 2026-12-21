@@ -42,12 +42,19 @@ const KEYS = buildKeys();
 export class PianoComponent {
   /** MIDI numbers of the notes that should be lit right now. */
   readonly active = input<readonly number[]>([]);
+  /** MIDI numbers of filtered-out notes sounding right now, shown in a different colour. */
+  readonly removed = input<readonly number[]>([]);
 
   protected readonly whiteKeys = KEYS.white;
   protected readonly blackKeys = KEYS.black;
   protected readonly activeSet = computed(() => new Set(this.active()));
+  protected readonly removedSet = computed(() => new Set(this.removed()));
 
   protected isActive(midi: number): boolean {
     return this.activeSet().has(midi);
+  }
+
+  protected isRemoved(midi: number): boolean {
+    return !this.activeSet().has(midi) && this.removedSet().has(midi);
   }
 }
