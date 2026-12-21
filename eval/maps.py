@@ -23,7 +23,7 @@ SPLITS = ("train", "val", "test", "all")
 # Each scheme maps (piano, subset) to "train", "val" or "test".
 # enstdk: only the two real Disklaviers. Train on one piano, validate and test on the other,
 #   so scores show how well a filter carries over to a piano it has not heard; the test is real music.
-# maps-full: the full MAPS release. Seven software pianos train, StbgTGd2 validates, the Disklaviers test.
+# maps-full: the full MAPS release. Six software pianos train, StbgTGd2 (the seventh) validates, the Disklaviers test.
 SCHEMES = {
     "enstdk": lambda piano, subset: (
         "train" if piano == "ENSTDkAm" else "test" if subset == "MUS" else "val"

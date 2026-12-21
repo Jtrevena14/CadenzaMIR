@@ -45,8 +45,8 @@ The `maps-full` split (`SCHEMES` in `eval/maps.py`) divides the pianos into thre
 
 | Split | Pianos | Used for |
 |---|---|---|
-| train | the 7 software pianos | the CNN learns from these |
-| val | `StbgTGd2` | early stopping and choosing the keep threshold |
+| train | 6 software pianos: `AkPnBcht`, `AkPnBsdf`, `AkPnCGdD`, `AkPnStgb`, `SptkBGAm`, `SptkBGCl` | the CNN learns from these |
+| val | `StbgTGd2` (the 7th software piano) | early stopping and choosing the keep threshold |
 | test | `ENSTDkAm`, `ENSTDkCl` (real Yamaha Disklavier) | the final, unseen score |
 
 Both Disklaviers are kept out of training. Am and Cl are the **same physical piano** recorded with an ambient mic and a close mic. Training on one and testing on the other would make the test score look better than it really is. To change the split, add an entry to `SCHEMES`.

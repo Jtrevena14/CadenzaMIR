@@ -6,3 +6,5 @@ scikit-learn
 mir_eval
 joblib
 pretty_midi
+# piano_transcription_inference imports audioread but does not declare it, and newer librosa no longer pulls it in.
+audioread

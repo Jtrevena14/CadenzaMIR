@@ -1,0 +1,23 @@
+Training rows: 454334 (92.8% real notes); validation rows: 87177
+No filter on validation: F1 0.929
+
+logistic: validation F1 0.937 (P 0.968, R 0.909) at threshold 0.24
+  learned weights (on standardised features; + means 'more likely a real note'):
+     +1.099  onset_strength
+     +1.074  amplitude
+     -0.750  harmonic_parent_ratio
+     -0.667  rank_in_onset_group
+     -0.355  pitch
+     -0.272  octave_above_ratio
+     +0.245  log_duration
+     +0.113  louder_neighbour_ratio
+     -0.079  gap_since_same_pitch
+     +0.053  share_of_loudest_onset
+     +0.039  onset_group_size
+     -0.017  share_of_loudest_overlap
+     +0.003  overlapping_count
+     +4.378  (bias)
+boosting: validation F1 0.942 (P 0.974, R 0.911) at threshold 0.21
+
+Test:boosting F1 0.859 (P 0.857, R 0.860); no filter F1 0.832
+Saved /home/ubuntu/CadenzaMIR/models/note_filter_piano.joblib (boosting)
