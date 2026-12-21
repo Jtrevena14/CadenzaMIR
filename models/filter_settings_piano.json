@@ -1,0 +1,15 @@
+{
+  "settings": {
+    "merge_gap": 0.0,
+    "min_duration": 0.0,
+    "min_amplitude": 0.02,
+    "relative_amplitude": 0.0,
+    "harmonic_ratio": 0.981,
+    "onset_tolerance": 0.016
+  },
+  "backend": "piano",
+  "trials": 300,
+  "train_f1": 0.9509,
+  "val_f1": 0.9444,
+  "test_f1": 0.8619
+}

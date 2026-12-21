@@ -1,0 +1,22 @@
+Tuning on 540 training files, 300 trials, 4 workers
+  trial    0: F1 0.939 (P 0.952, R 0.927)  {'merge_gap': 0, 'min_duration': 0.06, 'min_amplitude': 0, 'relative_amplitude': 0, 'harmonic_ratio': 0.8, 'onset_tolerance': 0.05}
+  trial   14: F1 0.948 (P 0.955, R 0.941)  {'merge_gap': 0.0, 'min_duration': 0.044, 'min_amplitude': 0.28, 'relative_amplitude': 0.0, 'harmonic_ratio': 0.059, 'onset_tolerance': 0.019}
+  20/301 trials done
+  40/301 trials done
+  60/301 trials done
+  80/301 trials done
+  trial   89: F1 0.951 (P 0.951, R 0.951)  {'merge_gap': 0.0, 'min_duration': 0.0, 'min_amplitude': 0.02, 'relative_amplitude': 0.0, 'harmonic_ratio': 0.981, 'onset_tolerance': 0.016}
+  100/301 trials done
+  120/301 trials done
+  140/301 trials done
+  160/301 trials done
+  180/301 trials done
+  200/301 trials done
+  220/301 trials done
+  240/301 trials done
+  260/301 trials done
+  280/301 trials done
+  300/301 trials done
+val: F1 0.944 (P 0.950, R 0.939)
+test: F1 0.862 (P 0.852, R 0.872)
+Saved /home/ubuntu/CadenzaMIR/models/filter_settings_piano.json

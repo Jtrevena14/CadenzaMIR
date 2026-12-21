@@ -1,0 +1,10 @@
+27000 files (all split, subsets UCHO RAND MUS)
+
+backend      filter        P      R     F1  F1+off   chords cnt err
+-------------------------------------------------------------------
+piano        none      0.896  0.909  0.902   0.684    0.310    0.06
+piano        default   0.915  0.862  0.888   0.679    0.322    0.04
+
+P = precision (low means phantom notes), R = recall (low means missed notes), F1 on onsets.
+F1+off also requires offsets within 20%. chords = share of reference chords matched exactly;
+cnt err = mean |predicted - reference| onset groups per file.
