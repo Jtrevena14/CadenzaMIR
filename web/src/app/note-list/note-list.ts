@@ -24,6 +24,9 @@ export interface ListItem {
             <span class="pitch">{{ item.note.pitch }}</span>
             <span>{{ item.note.start | number: '1.2-2' }}–{{ item.note.stop | number: '1.2-2' }} s</span>
             <span>loudness {{ item.note.amplitude ?? 0 | number: '1.2-2' }}</span>
+            @if (item.note.score !== undefined) {
+              <span>CNN score {{ item.note.score | number: '1.2-4' }}</span>
+            }
             @if (item.removed) {
               <span class="reason">removed by filter</span>
             }

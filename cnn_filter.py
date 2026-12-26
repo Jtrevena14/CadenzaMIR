@@ -122,10 +122,10 @@ def score_notes(model, patches, features, mean, std, device="cpu", batch_size=51
     return np.concatenate(scores) if scores else np.zeros(0)
 
 
-def apply_cnn_filter(notes, audio_path, bundle):
-    """Keep the notes the CNN scores at or above its threshold."""
+def cnn_scores(notes, audio_path, bundle):
+    """The CNN's 0-1 score for each note: how likely it was really played."""
     if not notes:
-        return notes
+        return []
     patches = centre(cut_patches(compute_cqt(audio_path), notes))
     scores = score_notes(bundle["model"], patches, note_features(notes), bundle["mean"], bundle["std"])
-    return [n for n, s in zip(notes, scores) if s >= bundle["threshold"]]
+    return [float(s) for s in scores]

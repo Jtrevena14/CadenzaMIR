@@ -4,7 +4,7 @@ Solo-piano transcription. ByteDance's pre-trained piano model proposes notes, th
 
 ## Piano checker (web app)
 
-Upload a `.wav` or `.mp3`, pick a filter, and watch the notes fall onto a virtual piano as a sampled grand piano plays them, optionally alongside the original recording.
+Upload a `.wav`, `.mp3` or `.m4a` (phone voice memos), pick a filter, and watch the notes fall onto a virtual piano as a sampled grand piano plays them, optionally alongside the original recording.
 
 ```powershell
 cd web
@@ -15,6 +15,8 @@ python server.py     # then open http://localhost:8000
 ```
 
 - **Filter checkboxes (dev):** CNN weights (`models/note_filter_piano.pt`), Classifier weights (`models/note_filter_piano.joblib`), Tuned rules (`models/filter_settings_piano.json`), or No filter. One is active at a time. A box is greyed out if its file is missing.
+- **Held notes:** after the CNN, a same-pitch note starting at most 75 ms after the previous one ends is joined to it if it is under 70% as loud, because the model often reports a held note as several. Adjust `SUSTAIN_MERGE_GAP` and `SUSTAIN_MERGE_MAX_RATIO` in `pipeline.py`. The "CNN, merge all (test)" button skips the loudness condition, for comparison.
+- **CNN keep threshold:** the CNN scores every note from 0 to 1, and notes scoring below the threshold are removed. Drag the slider to change it for this session (no retraining); the note list shows each note's score.
 - **First run on a file** transcribes it with ByteDance on the CPU, which can take a while for a long piece. The raw notes are cached while the server runs, so switching filters afterwards is quick.
 - **Loudness:** each note's detected velocity sets how loud it sounds, which recorded layer (soft, medium or loud) plays it, and how bright it looks.
 - **Removed notes** shows the notes the filter dropped, outlined in red.

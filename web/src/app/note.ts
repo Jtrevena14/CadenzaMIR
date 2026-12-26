@@ -6,6 +6,8 @@ export interface Note {
   stop: number;
   /** Model confidence or velocity, 0-1. Missing in files written before it was added. */
   amplitude?: number;
+  /** The CNN's score, 0-1: how likely the note was really played. Only with the CNN filters. */
+  score?: number;
 }
 
 const DEFAULT_VELOCITY = 0.6;
@@ -63,6 +65,9 @@ export function parseNotes(data: unknown): Note[] {
     const parsed: Note = { pitch: note.pitch, midi: note.midi, start: note.start, stop: note.stop };
     if (typeof note.amplitude === 'number') {
       parsed.amplitude = note.amplitude;
+    }
+    if (typeof note.score === 'number') {
+      parsed.score = note.score;
     }
     return parsed;
   });

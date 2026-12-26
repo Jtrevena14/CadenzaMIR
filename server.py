@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Local web server for the piano checker: upload a .wav/.mp3, get back the notes.
+Local web server for the piano checker: upload a .wav/.mp3/.m4a, get back the notes.
 
     python server.py            then open http://localhost:8000
 
-POST /api/transcribe?filter=<mode>&name=<file name>   body: the raw audio bytes
+POST /api/transcribe?filter=<mode>&name=<file name>[&threshold=<0-1>]   body: the raw audio bytes
     Runs ByteDance piano transcription (once per distinct file; the raw notes are cached
     in memory), applies the chosen filter and returns the kept notes, the notes the filter
-    removed, and the chord events.
+    removed, and the chord events. `threshold` overrides the CNN's keep threshold.
 GET  /api/filters
     The filter modes the UI can offer, and whether each one's trained file exists.
 GET  /*
@@ -29,19 +29,20 @@ from urllib.parse import parse_qs, urlparse
 
 import pretty_midi
 
+from audio_files import AUDIO_TYPES, readable_audio
 from backends import transcribe
 from chords import find_chords
-from pipeline import cnn_model_path, learned_model_path, make_filter, tuned_settings_path
+from pipeline import SUSTAIN_MERGE_MAX_RATIO, CnnFilter, cnn_model_path, learned_model_path, make_filter, tuned_settings_path
 
 BACKEND = "piano"
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "web" / "dist" / "web" / "browser"
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
-AUDIO_TYPES = {".wav", ".mp3"}
 
 # UI choice -> pipeline filter mode, the file it needs, and a label.
 FILTERS = {
     "cnn": ("cnn", cnn_model_path(BACKEND), "CNN weights"),
+    "cnn-merge-all": ("cnn", cnn_model_path(BACKEND), "CNN, merge all (test)"),
     "learned": ("learned", learned_model_path(BACKEND), "Classifier weights"),
     "tuned": ("tuned", tuned_settings_path(BACKEND), "Tuned rules"),
     "none": ("none", None, "No filter (raw ByteDance)"),
@@ -49,18 +50,27 @@ FILTERS = {
 
 _upload_dir = Path(tempfile.mkdtemp(prefix="cadenzamir-"))
 _raw_cache = {}   # sha256 of the audio -> (audio path, raw NoteEvents)
-_filters = {}     # filter mode -> apply function, loaded on first use
+# For comparison: UI choices with their own SUSTAIN_MERGE_MAX_RATIO (None merges every close
+# note). To remove it, delete this, its FILTERS entry and its use in run_transcription.
+MERGE_MAX_RATIO = {"cnn-merge-all": None}
+
+_filters = {}     # filter mode -> apply function (a CnnFilter for cnn), loaded on first use
+_cnn_scores = {}  # audio path -> [(note, CNN score)], so moving the threshold is instant
 _model_lock = threading.Lock()  # the ByteDance model and the filters are not shared between threads
 
 
-def _note_json(note):
-    return {
+def _note_json(note, scores):
+    data = {
         "pitch": pretty_midi.note_number_to_name(note.midi),
         "midi": note.midi,
         "start": round(note.start, 3),
         "stop": round(note.stop, 3),
         "amplitude": round(note.amplitude, 3),
     }
+    score = scores.get((note.midi, note.start))
+    if score is not None:
+        data["score"] = float(f"{score:.3g}")
+    return data
 
 
 def _raw_notes(audio, name):
@@ -69,20 +79,35 @@ def _raw_notes(audio, name):
     if digest not in _raw_cache:
         path = _upload_dir / f"{digest[:16]}{Path(name).suffix.lower()}"
         path.write_bytes(audio)
+        path = readable_audio(path, _upload_dir)
         _raw_cache[digest] = (path, transcribe(path, BACKEND))
     return _raw_cache[digest]
 
 
-def run_transcription(audio, name, choice):
+def run_transcription(audio, name, choice, threshold=None):
     mode, _path, label = FILTERS[choice]
     with _model_lock:
         path, raw = _raw_notes(audio, name)
         if mode not in _filters:
-            _filters[mode] = make_filter(mode, BACKEND)[0]
-        kept = _filters[mode](raw, path)
+            _filters[mode] = CnnFilter(BACKEND) if mode == "cnn" else make_filter(mode, BACKEND)[0]
+        chosen = _filters[mode]
+        scores, default_threshold = {}, None
+        if mode == "cnn":
+            if path not in _cnn_scores:
+                _cnn_scores[path] = chosen.score(raw, path)
+            scored = _cnn_scores[path]
+            scores = {(n.midi, n.start): score for n, score in scored}
+            default_threshold = chosen.threshold
+            threshold = default_threshold if threshold is None else threshold
+            kept = chosen.select(scored, threshold, MERGE_MAX_RATIO.get(choice, SUSTAIN_MERGE_MAX_RATIO))
+        else:
+            threshold = None
+            kept = chosen(raw, path)
 
     kept_keys = {(n.midi, n.start) for n in kept}
-    removed = [n for n in raw if (n.midi, n.start) not in kept_keys]
+    # Notes joined into a held one were not dropped by the filter, so they don't count as removed.
+    joined_keys = {(n.midi, start) for n in kept for start in n.merged_starts}
+    removed = [n for n in raw if (n.midi, n.start) not in kept_keys | joined_keys]
     chords = [
         {"start": round(c.start, 3), "name": c.name, "pitches": [pretty_midi.note_number_to_name(n.midi) for n in c.notes]}
         for c in find_chords(kept)
@@ -90,9 +115,12 @@ def run_transcription(audio, name, choice):
     return {
         "filter": choice,
         "filterLabel": label,
+        "threshold": threshold,
+        "defaultThreshold": default_threshold,
         "rawCount": len(raw),
-        "notes": [_note_json(n) for n in kept],
-        "removed": [_note_json(n) for n in removed],
+        "mergedCount": len(joined_keys),
+        "notes": [_note_json(n, scores) for n in kept],
+        "removed": [_note_json(n, scores) for n in removed],
         "chords": chords,
     }
 
@@ -133,8 +161,17 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, f"Unknown filter '{choice}'. Choose from {list(FILTERS)}")
             return
         if Path(name).suffix.lower() not in AUDIO_TYPES:
-            self._error(HTTPStatus.BAD_REQUEST, "Upload a .wav or .mp3 file")
+            self._error(HTTPStatus.BAD_REQUEST, "Upload a .wav, .mp3 or .m4a file")
             return
+        threshold = None
+        if "threshold" in query:
+            try:
+                threshold = float(query["threshold"][0])
+            except ValueError:
+                threshold = -1
+            if not 0 <= threshold <= 1:
+                self._error(HTTPStatus.BAD_REQUEST, "threshold must be a number from 0 to 1")
+                return
         length = int(self.headers.get("Content-Length") or 0)
         if not 0 < length <= MAX_UPLOAD_BYTES:
             self._error(HTTPStatus.BAD_REQUEST, "The file is empty or larger than 200 MB")
@@ -142,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
 
         audio = self.rfile.read(length)
         try:
-            result = run_transcription(audio, name, choice)
+            result = run_transcription(audio, name, choice, threshold)
         except FileNotFoundError as e:
             self._error(HTTPStatus.CONFLICT, str(e))
             return

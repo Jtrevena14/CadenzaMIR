@@ -62,6 +62,24 @@ class AutoModeTest(unittest.TestCase):
             self.assertEqual(pipeline.resolve_mode("auto", "piano"), "cnn")
 
 
+class CnnSelectTest(unittest.TestCase):
+    def test_threshold_override_then_merge(self):
+        cnn = pipeline.CnnFilter.__new__(pipeline.CnnFilter)  # skip loading a model
+        cnn.threshold = 0.05
+        quiet = NoteEvent(start=0.51, stop=1.0, midi=60, amplitude=0.3)
+        scored = [(note(60, 0.0), 0.9), (quiet, 0.8), (note(64, 0.0), 0.01)]
+        self.assertEqual([n.midi for n in cnn.select(scored)], [60])
+        self.assertEqual([n.midi for n in cnn.select(scored, threshold=0)], [60, 64])
+        self.assertEqual(cnn.select(scored, threshold=0.95), [])
+
+    def test_equally_loud_repeat_is_kept_unless_merging_all(self):
+        cnn = pipeline.CnnFilter.__new__(pipeline.CnnFilter)
+        cnn.threshold = 0.05
+        scored = [(note(60, 0.0), 0.9), (note(60, 0.51), 0.8)]
+        self.assertEqual(len(cnn.select(scored)), 2)
+        self.assertEqual(len(cnn.select(scored, merge_max_ratio=None)), 1)
+
+
 class SplitTest(unittest.TestCase):
     def split_of(self, stem, scheme="enstdk"):
         piano, subset = _piano_and_subset(stem)

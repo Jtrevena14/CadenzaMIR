@@ -4,6 +4,7 @@ import { ApiService, FilterOption } from './api.service';
 import { Note, parseNotes, parseNotesFile } from './note';
 import { keyFor, KEYS } from './piano/keys';
 import { sampleFor, velocityGain } from './synth.service';
+import { SLIDER_STEPS, sliderToThreshold, thresholdToSlider } from './threshold';
 
 describe('App', () => {
   beforeEach(async () => {
@@ -97,6 +98,21 @@ describe('piano sound', () => {
       expect(Math.abs(12 * Math.log2(sampleFor(note(midi, 0.5)).rate))).toBeLessThan(1.001);
     }
     expect(sampleFor(note(61, 0.5)).key).toBe('medium/60');
+  });
+});
+
+describe('threshold slider', () => {
+  it('reaches 0 at the left and always rises to the right', () => {
+    expect(sliderToThreshold(0)).toBe(0);
+    expect(sliderToThreshold(1)).toBe(0.0001);
+    expect(sliderToThreshold(SLIDER_STEPS)).toBe(0.95);
+    for (let i = 1; i <= SLIDER_STEPS; i++) {
+      expect(sliderToThreshold(i)).toBeGreaterThanOrEqual(sliderToThreshold(i - 1));
+    }
+  });
+
+  it('places the trained threshold where the slider gives it back', () => {
+    expect(sliderToThreshold(thresholdToSlider(0.05))).toBeCloseTo(0.05, 2);
   });
 });
 
