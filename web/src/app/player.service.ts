@@ -48,7 +48,8 @@ export class PlayerService {
   }
 
   private readonly tick = (now: number): void => {
-    const next = this.clock ? this.clock() : this.time() + (now - this.lastFrame) / 1000;
+    // The cap stops the time leaping ahead after the tab was in the background, where frames stop.
+    const next = this.clock ? this.clock() : this.time() + Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
 
     if (next >= this.duration) {

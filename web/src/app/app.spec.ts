@@ -1,7 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import { App } from './app';
 import { ApiService, FilterOption } from './api.service';
-import { parseNotes, parseNotesFile } from './note';
+import { Note, parseNotes, parseNotesFile } from './note';
+import { keyFor, KEYS } from './piano/keys';
+import { sampleFor, velocityGain } from './synth.service';
 
 describe('App', () => {
   beforeEach(async () => {
@@ -77,5 +79,33 @@ describe('parseNotesFile', () => {
 
   it('rejects anything else', () => {
     expect(() => parseNotesFile({ midi: 60 })).toThrowError('Expected a notes file from transcribe.py --json');
+  });
+});
+
+describe('piano sound', () => {
+  const note = (midi: number, amplitude: number): Note => ({ pitch: '', midi, start: 0, stop: 1, amplitude });
+
+  it('plays quiet notes more softly, using a softer recording', () => {
+    expect(velocityGain(note(60, 0.3))).toBeLessThan(velocityGain(note(60, 0.6)) / 3);
+    expect(sampleFor(note(60, 0.3)).key).toBe('soft/60');
+    expect(sampleFor(note(60, 0.5)).key).toBe('medium/60');
+    expect(sampleFor(note(60, 0.9)).key).toBe('loud/60');
+  });
+
+  it('re-pitches the nearest sample, by a semitone at most', () => {
+    for (const { midi } of KEYS) {
+      expect(Math.abs(12 * Math.log2(sampleFor(note(midi, 0.5)).rate))).toBeLessThan(1.001);
+    }
+    expect(sampleFor(note(61, 0.5)).key).toBe('medium/60');
+  });
+});
+
+describe('keyboard geometry', () => {
+  it('spans the full width and centres black keys on the gap between white keys', () => {
+    expect(keyFor(21)?.left).toBe(0);
+    const last = keyFor(108)!;
+    expect(last.left + last.width).toBeCloseTo(100);
+    const cSharp = keyFor(61)!;
+    expect(cSharp.left + cSharp.width / 2).toBeCloseTo(keyFor(62)!.left);
   });
 });

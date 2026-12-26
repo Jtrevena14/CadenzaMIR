@@ -2,27 +2,32 @@ import { Component, computed, DestroyRef, effect, inject, signal, untracked } fr
 import { DecimalPipe } from '@angular/common';
 import { ApiService, ChordEvent, FilterOption, Transcription } from './api.service';
 import { Note } from './note';
+import { ListItem, NoteListComponent } from './note-list/note-list';
+import { NoteRollComponent } from './note-roll/note-roll';
 import { PianoComponent } from './piano/piano';
 import { PlayerService } from './player.service';
 import { SynthService } from './synth.service';
 
-/** A row in the note list; `removed` marks notes the filter dropped. */
-interface ListItem {
-  note: Note;
-  removed: boolean;
-}
-
 const DEFAULT_FILTER = 'cnn';
+
+/** Lets the views skip updates on clock ticks where the same notes are still sounding. */
+const sameNotes = (a: Note[], b: Note[]) => a.length === b.length && a.every((note, i) => note === b[i]);
 
 @Component({
   selector: 'app-root',
-  imports: [PianoComponent, DecimalPipe],
+  imports: [PianoComponent, NoteRollComponent, NoteListComponent, DecimalPipe],
   templateUrl: './app.html',
   styleUrl: './app.css',
+  host: {
+    '(document:keydown.space)': 'onSpace($event)',
+    '(dragover)': 'onDrag($event, true)',
+    '(dragleave)': 'onDrag($event, false)',
+    '(drop)': 'onDrop($event)',
+  },
 })
 export class App {
   protected readonly player = inject(PlayerService);
-  private readonly synth = inject(SynthService);
+  protected readonly synth = inject(SynthService);
   private readonly api = inject(ApiService);
 
   protected readonly filters = signal<FilterOption[]>([]);
@@ -36,6 +41,8 @@ export class App {
   protected readonly synthOn = signal(true);
   protected readonly originalOn = signal(false);
   protected readonly showRemoved = signal(false);
+  protected readonly listOpen = signal(false);
+  protected readonly dragging = signal(false);
 
   private readonly audio = new Audio();
   private audioUrl: string | null = null;
@@ -56,11 +63,9 @@ export class App {
     return notes.filter((note) => note.start <= t && t < note.stop);
   };
 
-  protected readonly activeNotes = computed(() => this.soundingAt(this.notes()));
-  protected readonly activeMidi = computed(() => this.activeNotes().map((n) => n.midi));
-  protected readonly removedMidi = computed(() =>
-    this.showRemoved() ? this.soundingAt(this.removed()).map((n) => n.midi) : [],
-  );
+  protected readonly activeNotes = computed(() => this.soundingAt(this.notes()), { equal: sameNotes });
+  protected readonly shownRemoved = computed(() => (this.showRemoved() ? this.removed() : []));
+  protected readonly activeRemoved = computed(() => this.soundingAt(this.shownRemoved()), { equal: sameNotes });
 
   /** The chord whose onset is the latest one at or before the current time. */
   protected readonly currentChord = computed(() => {
@@ -76,19 +81,20 @@ export class App {
 
   protected readonly listItems = computed<ListItem[]>(() => {
     const kept = this.notes().map((note) => ({ note, removed: false }));
-    if (!this.showRemoved()) {
-      return kept;
-    }
-    const dropped = this.removed().map((note) => ({ note, removed: true }));
+    const dropped = this.shownRemoved().map((note) => ({ note, removed: true }));
     return [...kept, ...dropped].sort((a, b) => a.note.start - b.note.start || a.note.midi - b.note.midi);
   });
 
   constructor() {
     void this.loadFilters();
 
-    // Sound exactly the highlighted notes; pausing, muting or a new result silences them.
+    // The piano follows the clock; pausing or muting silences it.
     effect(() => {
-      this.synth.sync(this.player.playing() && this.synthOn() ? this.activeNotes() : []);
+      if (this.player.playing() && this.synthOn()) {
+        this.synth.update(this.notes(), this.player.time());
+      } else {
+        this.synth.silence();
+      }
     });
 
     // The original recording follows play/pause, and while it plays it drives the clock.
@@ -106,6 +112,8 @@ export class App {
     });
 
     this.audio.addEventListener('loadedmetadata', () => this.audioDuration.set(this.audio.duration || 0));
+    // Notes can ring on past the end of the recording, so the frame timer takes over from there.
+    this.audio.addEventListener('ended', () => this.player.setClock(null));
     inject(DestroyRef).onDestroy(() => this.setAudio(null));
   }
 
@@ -121,12 +129,35 @@ export class App {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     if (file) {
-      this.player.reset();
-      this.result.set(null);
-      this.file.set(file);
-      this.setAudio(file);
-      void this.run();
+      this.open(file);
     }
+    input.value = ''; // so that choosing the same file again still fires a change
+  }
+
+  protected onDrag(event: DragEvent, over: boolean): void {
+    event.preventDefault();
+    this.dragging.set(over);
+  }
+
+  protected onDrop(event: DragEvent): void {
+    this.onDrag(event, false);
+    const file = event.dataTransfer?.files[0];
+    if (!file) {
+      return;
+    }
+    if (/\.(wav|mp3)$/i.test(file.name)) {
+      this.open(file);
+    } else {
+      this.error.set('Drop a .wav or .mp3 file');
+    }
+  }
+
+  private open(file: File): void {
+    this.player.reset();
+    this.result.set(null);
+    this.file.set(file);
+    this.setAudio(file);
+    void this.run();
   }
 
   /** The boxes act as a single choice: ticking one selects it, unticking the selected one keeps it. */
@@ -157,10 +188,10 @@ export class App {
       const result = await this.api.transcribe(file, this.filter());
       if (id === this.requestId) {
         this.result.set(result);
+        await this.synth.load(result.notes);
       }
     } catch (err) {
       if (id === this.requestId) {
-        this.result.set(null);
         this.error.set(this.message(err));
       }
     } finally {
@@ -185,13 +216,25 @@ export class App {
     }
   }
 
-  protected togglePlay(): void {
+  protected async togglePlay(): Promise<void> {
     if (this.player.playing()) {
       this.player.pause();
-    } else {
-      this.synth.unlock();
+      return;
+    }
+    await this.synth.unlock();
+    if (this.result()) {
       this.player.play(this.duration());
     }
+  }
+
+  /** Space plays or pauses, except where it already does something, such as on a checkbox. */
+  protected onSpace(event: Event): void {
+    const target = event.target as HTMLElement;
+    if (!this.result() || target.closest('button, summary, input:not([type=range])')) {
+      return;
+    }
+    event.preventDefault();
+    void this.togglePlay();
   }
 
   protected seek(seconds: number): void {
@@ -207,11 +250,6 @@ export class App {
 
   protected checked(event: Event): boolean {
     return (event.target as HTMLInputElement).checked;
-  }
-
-  protected isPlaying(note: Note): boolean {
-    const t = this.player.time();
-    return note.start <= t && t < note.stop;
   }
 
   private message(err: unknown): string {

@@ -1,50 +1,57 @@
 :host {
   display: block;
-  overflow-x: auto;
 }
 
 .keyboard {
   position: relative;
-  display: flex;
-  height: 180px;
-  min-width: 900px;
+  height: clamp(110px, 19vh, 180px);
+  background: #000;
+  border-top: 3px solid var(--accent-deep);
   user-select: none;
 }
 
 .key {
+  position: absolute;
+  top: 0;
   box-sizing: border-box;
 }
 
 .white {
-  flex: 0 0 calc(100% / 52);
   height: 100%;
-  background: #fff;
-  border: 1px solid #333;
-  border-radius: 0 0 4px 4px;
-}
-
-.white.active {
-  background: #7fb3ff;
+  background: linear-gradient(#cfd4d6, #f7f8f8 22%, #fff 88%, #d5d9db);
+  border: 1px solid #23282d;
+  border-top: 0;
+  border-radius: 0 0 5px 5px;
 }
 
 .black {
-  position: absolute;
-  top: 0;
-  width: calc(100% / 52 * 0.6);
-  height: 60%;
-  background: #111;
-  border-radius: 0 0 3px 3px;
+  height: 62%;
+  background: linear-gradient(#08090b, #2b3036 86%, #111418 87%);
+  border-radius: 0 0 4px 4px;
+  box-shadow: 0 3px 4px rgb(0 0 0 / 45%);
   z-index: 1;
 }
 
+.white.active {
+  background: linear-gradient(var(--accent), color-mix(in srgb, var(--accent) var(--level), #fff));
+}
+
 .black.active {
-  background: #3a78d6;
+  background: linear-gradient(var(--accent), color-mix(in srgb, var(--accent-deep) var(--level), #14181c));
 }
 
 .white.removed {
-  background: #ffc9c9;
+  background: linear-gradient(var(--removed), #ffd3cf);
 }
 
 .black.removed {
-  background: #b33a3a;
+  background: linear-gradient(var(--removed), #7c2f2a);
+}
+
+span {
+  position: absolute;
+  inset: auto 0 6px;
+  text-align: center;
+  font-size: 10px;
+  color: #59636b;
 }

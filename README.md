@@ -4,7 +4,7 @@ Solo-piano transcription. ByteDance's pre-trained piano model proposes notes, th
 
 ## Piano checker (web app)
 
-Upload a `.wav` or `.mp3`, pick a filter, and check the result on a virtual piano that plays the notes with a synth, optionally alongside the original recording.
+Upload a `.wav` or `.mp3`, pick a filter, and watch the notes fall onto a virtual piano as a sampled grand piano plays them, optionally alongside the original recording.
 
 ```powershell
 cd web
@@ -16,8 +16,11 @@ python server.py     # then open http://localhost:8000
 
 - **Filter checkboxes (dev):** CNN weights (`models/note_filter_piano.pt`), Classifier weights (`models/note_filter_piano.joblib`), Tuned rules (`models/filter_settings_piano.json`), or No filter. One is active at a time. A box is greyed out if its file is missing.
 - **First run on a file** transcribes it with ByteDance on the CPU, which can take a while for a long piece. The raw notes are cached while the server runs, so switching filters afterwards is quick.
-- **Show removed notes** lists the notes the filter dropped, and lights them red on the piano as they pass.
-- **Original audio** plays the recording in sync, to compare by ear with the synth.
+- **Loudness:** each note's detected velocity sets how loud it sounds, which recorded layer (soft, medium or loud) plays it, and how bright it looks.
+- **Removed notes** shows the notes the filter dropped, outlined in red.
+- **Original audio** plays the recording in sync, to compare by ear with the piano.
+- **Space** plays and pauses.
+- **Piano sound:** Salamander Grand Piano by Alexander Holm, CC BY 3.0 (`web/public/piano/LICENSE.txt`).
 
 To work on the front end with live reload, run `python server.py` and, in another terminal, `npm start` in `web/`, then open http://localhost:4200. The dev server forwards `/api` to port 8000 (`web/proxy.conf.json`).
 

@@ -1,0 +1,6 @@
+Salamander Grand Piano V3, by Alexander Holm.
+Licensed under Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/).
+
+Source: https://archive.org/details/SalamanderGrandPianoV3, as MP3s from the npm packages
+@audio-samples/piano-mp3-velocity4 (soft), -velocity9 (medium) and -velocity14 (loud).
+Changes: only 3 of the 16 velocity layers are included, and files are renamed to their MIDI number.

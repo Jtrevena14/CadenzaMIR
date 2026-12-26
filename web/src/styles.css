@@ -1,1 +1,27 @@
-/* You can add global styles to this file, and also import other style files */
+:root {
+  color-scheme: dark;
+  --bg: #0c1013;
+  --raised: #192026;
+  --line: #2a343b;
+  --text: #edf2f1;
+  --muted: #98a6ab;
+  --accent: #5ee6b0;
+  --accent-deep: #26a884;
+  --removed: #ff7a6e;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+}
+
+input {
+  accent-color: var(--accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
