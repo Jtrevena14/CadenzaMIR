@@ -4,3 +4,5 @@ librosa
 scikit-learn
 mir_eval
 joblib
+# Decodes .m4a (phone voice memos) without a separate ffmpeg install.
+av

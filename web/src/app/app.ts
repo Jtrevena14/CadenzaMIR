@@ -7,6 +7,7 @@ import { NoteRollComponent } from './note-roll/note-roll';
 import { PianoComponent } from './piano/piano';
 import { PlayerService } from './player.service';
 import { SynthService } from './synth.service';
+import { SLIDER_STEPS, sliderToThreshold, thresholdToSlider } from './threshold';
 
 const DEFAULT_FILTER = 'cnn';
 
@@ -43,6 +44,13 @@ export class App {
   protected readonly showRemoved = signal(false);
   protected readonly listOpen = signal(false);
   protected readonly dragging = signal(false);
+
+  /** The CNN keep threshold set with the slider, or null to use the one picked in training. */
+  protected readonly threshold = signal<number | null>(null);
+  protected readonly shownThreshold = computed(() => this.threshold() ?? this.result()?.defaultThreshold ?? 0);
+  protected readonly sliderPosition = computed(() => thresholdToSlider(this.shownThreshold()));
+  protected readonly sliderSteps = SLIDER_STEPS;
+  private thresholdTimer: ReturnType<typeof setTimeout> | undefined;
 
   private readonly audio = new Audio();
   private audioUrl: string | null = null;
@@ -145,10 +153,10 @@ export class App {
     if (!file) {
       return;
     }
-    if (/\.(wav|mp3)$/i.test(file.name)) {
+    if (/\.(wav|mp3|m4a)$/i.test(file.name)) {
       this.open(file);
     } else {
-      this.error.set('Drop a .wav or .mp3 file');
+      this.error.set('Drop a .wav, .mp3 or .m4a file');
     }
   }
 
@@ -172,6 +180,17 @@ export class App {
     }
   }
 
+  protected onThreshold(event: Event): void {
+    this.setThreshold(sliderToThreshold(Number((event.target as HTMLInputElement).value)));
+  }
+
+  /** Applies shortly after the slider stops moving, so a drag doesn't send a request per step. */
+  protected setThreshold(threshold: number | null): void {
+    this.threshold.set(threshold);
+    clearTimeout(this.thresholdTimer);
+    this.thresholdTimer = setTimeout(() => void this.run(), 120);
+  }
+
   /** Transcribes the current file with the current filter. Repeat runs reuse the server's cached notes. */
   private async run(): Promise<void> {
     const file = this.file();
@@ -185,7 +204,7 @@ export class App {
     const started = performance.now();
     const timer = setInterval(() => this.elapsed.set((performance.now() - started) / 1000), 250);
     try {
-      const result = await this.api.transcribe(file, this.filter());
+      const result = await this.api.transcribe(file, this.filter(), this.threshold());
       if (id === this.requestId) {
         this.result.set(result);
         await this.synth.load(result.notes);

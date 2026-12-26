@@ -19,7 +19,12 @@ export interface ChordEvent {
 export interface Transcription {
   filter: string;
   filterLabel: string;
+  /** The CNN keep threshold used, and the one picked in training. Null for the other filters. */
+  threshold: number | null;
+  defaultThreshold: number | null;
   rawCount: number;
+  /** Repeats of a held note that were joined into it. */
+  mergedCount: number;
   notes: Note[];
   /** Notes ByteDance proposed that the filter dropped. */
   removed: Note[];
@@ -33,8 +38,11 @@ export class ApiService {
     return (await this.request('/api/filters')) as FilterOption[];
   }
 
-  async transcribe(file: File, filter: string): Promise<Transcription> {
+  async transcribe(file: File, filter: string, threshold: number | null = null): Promise<Transcription> {
     const params = new URLSearchParams({ filter, name: file.name });
+    if (threshold !== null) {
+      params.set('threshold', String(threshold));
+    }
     const data = (await this.request(`/api/transcribe?${params}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },

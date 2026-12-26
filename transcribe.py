@@ -9,11 +9,13 @@ Phantom notes are removed by the filter chosen in pipeline.py.
 import argparse
 import json
 import sys
+import tempfile
 from dataclasses import fields, replace
 from pathlib import Path
 
 import pretty_midi
 
+from audio_files import AUDIO_TYPES, readable_audio
 from backends import BACKENDS, transcribe
 from chords import find_chords, is_chord
 from pipeline import FILTER_MODES, default_settings, load_settings, make_filter, tuned_settings_path
@@ -34,7 +36,7 @@ def transcribe_audio(audio_path, backend="basic-pitch", filter_mode="auto", sett
     Transcribe an audio file and print detected notes and chords.
 
     Args:
-        audio_path: Path to .wav or .mp3 file
+        audio_path: Path to .wav, .mp3 or .m4a file
         backend: one of backends.BACKENDS
         filter_mode: one of pipeline.FILTER_MODES
         settings: optional FilterSettings for the hand filter (default/tuned modes)
@@ -50,9 +52,8 @@ def transcribe_audio(audio_path, backend="basic-pitch", filter_mode="auto", sett
         sys.exit(1)
 
     # Validate file extension
-    supported_formats = {'.wav', '.mp3'}
-    if audio_path.suffix.lower() not in supported_formats:
-        print(f"Error: Unsupported file format '{audio_path.suffix}'. Supported: {supported_formats}", file=sys.stderr)
+    if audio_path.suffix.lower() not in AUDIO_TYPES:
+        print(f"Error: Unsupported file format '{audio_path.suffix}'. Supported: {', '.join(AUDIO_TYPES)}", file=sys.stderr)
         sys.exit(1)
 
     apply_filter, filter_description = make_filter(filter_mode, backend, settings, model_path)
@@ -60,8 +61,10 @@ def transcribe_audio(audio_path, backend="basic-pitch", filter_mode="auto", sett
     print(f"Transcribing: {audio_path} (model: {backend})")
     print("Processing...")
 
-    raw = transcribe(audio_path, backend)
-    events = apply_filter(raw, audio_path)
+    with tempfile.TemporaryDirectory(prefix="cadenzamir-") as tmp:
+        readable = readable_audio(audio_path, tmp)
+        raw = transcribe(readable, backend)
+        events = apply_filter(raw, readable)
 
     # Print results
     print("\nDetected notes:")
@@ -106,11 +109,11 @@ def transcribe_audio(audio_path, backend="basic-pitch", filter_mode="auto", sett
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Transcribe audio file (.wav or .mp3) and output detected notes and chords"
+        description="Transcribe audio file (.wav, .mp3 or .m4a) and output detected notes and chords"
     )
     parser.add_argument(
         "audio_file",
-        help="Path to audio file (.wav or .mp3)"
+        help="Path to audio file (.wav, .mp3 or .m4a)"
     )
     parser.add_argument(
         "--json",

@@ -22,7 +22,7 @@
     }
     <label class="file-picker">
       {{ file() ? 'Change file' : 'Choose audio' }}
-      <input type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" (change)="onFileSelected($event)" />
+      <input type="file" accept=".wav,.mp3,.m4a,audio/wav,audio/mpeg,audio/mp4,audio/x-m4a" (change)="onFileSelected($event)" />
     </label>
   </header>
 
@@ -39,7 +39,7 @@
     @if (result()) {
       <p class="chord">{{ currentChord()?.name ?? '' }}</p>
     }
-    @if (busy()) {
+    @if (busy() && (!result() || elapsed() > 0.5)) {
       <div class="message" role="status">
         @if (result() && synth.loading()) {
           <strong>Loading piano sounds…</strong>
@@ -48,10 +48,10 @@
           <span>A new file takes a while. Changing the filter afterwards is quick.</span>
         }
       </div>
-    } @else if (!result()) {
+    } @else if (!result() && !busy()) {
       <div class="message">
         <strong>Drop a piano recording here</strong>
-        <span>.wav or .mp3. The notes it hears will fall onto the keys.</span>
+        <span>.wav, .mp3 or .m4a. The notes it hears will fall onto the keys.</span>
       </div>
     }
   </section>
@@ -61,7 +61,7 @@
       type="button"
       class="play"
       (click)="togglePlay()"
-      [disabled]="!result() || busy()"
+      [disabled]="!result()"
       [attr.aria-label]="player.playing() ? 'Pause' : 'Play'"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -91,6 +91,33 @@
     </div>
   </section>
 
+  @if (result(); as r) {
+    @if (r.defaultThreshold !== null) {
+      <section class="threshold">
+        <label for="threshold">CNN keep threshold</label>
+        <span class="end">keep more</span>
+        <input
+          id="threshold"
+          type="range"
+          min="0"
+          step="1"
+          [max]="sliderSteps"
+          [value]="sliderPosition()"
+          [attr.aria-valuetext]="shownThreshold()"
+          (input)="onThreshold($event)"
+        />
+        <span class="end">remove more</span>
+        <output for="threshold">{{ shownThreshold() }}</output>
+        <button type="button" [disabled]="threshold() === null" (click)="setThreshold(null)">
+          Reset to {{ r.defaultThreshold | number: '1.2-4' }}
+        </button>
+        <span class="counts">
+          {{ r.notes.length }} notes: removed {{ r.removed.length }}, merged {{ r.mergedCount }} of {{ r.rawCount }}
+        </span>
+      </section>
+    }
+  }
+
   @if (chords().length > 0) {
     <ol class="chords" aria-label="Chords">
       @for (chord of chords(); track $index) {
@@ -112,7 +139,7 @@
     <details (toggle)="listOpen.set($any($event.target).open)">
       <summary>
         All notes
-        <span>{{ r.filterLabel }} kept {{ r.notes.length }} of {{ r.rawCount }}, removed {{ r.removed.length }}</span>
+        <span>{{ r.filterLabel }} kept {{ r.notes.length }} of {{ r.rawCount }}, removed {{ r.removed.length }}, merged {{ r.mergedCount }}</span>
       </summary>
       @if (listOpen()) {
         <app-note-list [items]="listItems()" [active]="activeNotes()" (seek)="seek($event)" />

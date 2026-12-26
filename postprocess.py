@@ -24,6 +24,8 @@ class NoteEvent:
     amplitude: float
     # Model's onset activation at the note's start (0-1), if the backend provides one.
     onset_strength: Optional[float] = None
+    # Starts of the later notes that merge_sustained joined into this one.
+    merged_starts: tuple = ()
 
     @property
     def duration(self):
@@ -70,6 +72,31 @@ def merge_fragments(notes, gap):
         merged.append(current)
 
     return sorted(merged, key=lambda n: n.start)
+
+
+def merge_sustained(notes, gap, max_ratio=None):
+    """
+    Join same-pitch notes when one starts within `gap` seconds of the previous one ending
+    (touching and overlapping notes included), for a held note reported as several.
+
+    Unlike merge_fragments, the result keeps the first note's amplitude: that was the key
+    strike, and the rest is treated as its sustain. Real, quickly repeated notes are joined too,
+    unless `max_ratio` is set: then a note is only joined if its amplitude is below that
+    fraction of the first note's.
+    """
+    merged = []
+    last = {}  # midi -> index in merged of the latest note at that pitch
+    for note in sorted(notes, key=lambda n: (n.start, n.midi)):
+        i = last.get(note.midi)
+        if (i is not None and note.start - merged[i].stop <= gap
+                and (max_ratio is None or note.amplitude < max_ratio * merged[i].amplitude)):
+            held = merged[i]
+            merged[i] = replace(held, stop=max(held.stop, note.stop),
+                                merged_starts=held.merged_starts + (note.start,))
+        else:
+            last[note.midi] = len(merged)
+            merged.append(note)
+    return merged
 
 
 def _columns(notes):
