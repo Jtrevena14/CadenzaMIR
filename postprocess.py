@@ -1,9 +1,6 @@
 """
-Post-filters for Basic Pitch note events, aimed at removing phantom notes.
+Rule-based post-filters for transcribed notes, aimed at removing phantom notes.
 See PREPROCESSING.md section 2.3 for the reasoning behind each filter.
-
-web/src/app/filters.ts is a TypeScript port used for live tuning in the
-visualizer. Keep the two in sync: same settings, defaults and step order.
 """
 
 from dataclasses import dataclass, replace

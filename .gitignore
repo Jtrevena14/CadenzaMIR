@@ -1,2 +1,6 @@
 # Large model checkpoints (setup_instance.sh downloads them)
 models/*.pth
+
+# Python bytecode
+__pycache__/
+*.pyc

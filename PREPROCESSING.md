@@ -97,5 +97,5 @@ First runs are slow: every MAPS file goes through the model once, and is cached 
 
 ## 6. Related files
 - `transcribe.py`: the script that would change.
-- `PLAN.md`, `PIANO_VISUALIZER.md`: earlier specs.
+- `server.py` and `web/`: the piano checker (see README.md).
 - `web/src/app/note.ts`: the note shape the visualizer reads.

@@ -40,7 +40,6 @@ def default_settings(backend):
     Hand defaults. They were set on Basic Pitch output. The piano model skips the amplitude
     thresholds (its amplitude is velocity, a different scale) and merging (it detects onsets
     itself and leaves small gaps between real re-strikes, which merging would join).
-    web/src/app/filters.ts (defaultFilterSettings) mirrors these values; keep them in sync.
     """
     if backend == "piano":
         return replace(FilterSettings(), merge_gap=0, min_amplitude=0, relative_amplitude=0)
@@ -63,10 +62,50 @@ def save_settings(path, settings, **metadata):
     Path(path).write_text(json.dumps({"settings": asdict(settings), **metadata}, indent=2), encoding="utf-8")
 
 
+def _accept_numpy2_random_pickles():
+    """
+    Let numpy 1.x load random generators pickled by numpy 2.x (the AWS training instance).
+    numpy 2 pickles the bit generator class itself where numpy 1 expects its name.
+    """
+    import numpy as np
+    if int(np.__version__.split(".")[0]) >= 2:
+        return
+    import numpy.random._pickle as np_pickle
+    if getattr(np_pickle, "_accepts_numpy2", False):
+        return
+    compat_classes = {}
+
+    def bit_generator_ctor(bit_generator_name="MT19937"):
+        # numpy 2 passes the class, and its state as (state, seed_sequence) instead of a dict.
+        name = bit_generator_name.__name__ if isinstance(bit_generator_name, type) else bit_generator_name
+        if name not in compat_classes:
+            base = getattr(np.random, name)
+
+            def __setstate__(self, state, _base=base):
+                _base.__setstate__(self, state[0] if isinstance(state, tuple) else state)
+
+            compat_classes[name] = type(name, (base,), {"__setstate__": __setstate__})
+        return compat_classes[name]()
+
+    def wrap(make, original):
+        # numpy 2 passes the already-built bit generator where numpy 1 expects a name.
+        def ctor(bit_generator_name="MT19937", bit_generator_ctor_arg=bit_generator_ctor):
+            if isinstance(bit_generator_name, np.random.BitGenerator):
+                return make(bit_generator_name)
+            return original(bit_generator_name, bit_generator_ctor_arg)
+        return ctor
+
+    np_pickle.__generator_ctor = wrap(np.random.Generator, np_pickle.__generator_ctor)
+    np_pickle.__randomstate_ctor = wrap(np.random.RandomState, np_pickle.__randomstate_ctor)
+    np_pickle.__bit_generator_ctor = bit_generator_ctor
+    np_pickle._accepts_numpy2 = True
+
+
 def load_learned(path):
     import joblib
     from features import FEATURE_NAMES
 
+    _accept_numpy2_random_pickles()
     bundle = joblib.load(path)
     if bundle["features"] != FEATURE_NAMES:
         raise ValueError(f"{path} was trained with different features; re-run eval/train_classifier.py")

@@ -1,131 +1,258 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
+import { ApiService, ChordEvent, FilterOption, Transcription } from './api.service';
+import { Note } from './note';
+import { ListItem, NoteListComponent } from './note-list/note-list';
+import { NoteRollComponent } from './note-roll/note-roll';
 import { PianoComponent } from './piano/piano';
-import { FilterPanelComponent } from './filter-panel/filter-panel';
-import { defaultFilterSettings, defaultsLabel, filterNotes, transcribeCommand } from './filters';
-import { Note, parseNotesFile } from './note';
 import { PlayerService } from './player.service';
 import { SynthService } from './synth.service';
 
-/** A row in the note list; `reason` is set when the filters removed the note. */
-interface ListItem {
-  note: Note;
-  reason?: string;
-}
+const DEFAULT_FILTER = 'cnn';
+
+/** Lets the views skip updates on clock ticks where the same notes are still sounding. */
+const sameNotes = (a: Note[], b: Note[]) => a.length === b.length && a.every((note, i) => note === b[i]);
 
 @Component({
   selector: 'app-root',
-  imports: [PianoComponent, FilterPanelComponent, DecimalPipe],
+  imports: [PianoComponent, NoteRollComponent, NoteListComponent, DecimalPipe],
   templateUrl: './app.html',
   styleUrl: './app.css',
+  host: {
+    '(document:keydown.space)': 'onSpace($event)',
+    '(dragover)': 'onDrag($event, true)',
+    '(dragleave)': 'onDrag($event, false)',
+    '(drop)': 'onDrop($event)',
+  },
 })
 export class App {
   protected readonly player = inject(PlayerService);
-  private readonly synth = inject(SynthService);
+  protected readonly synth = inject(SynthService);
+  private readonly api = inject(ApiService);
 
-  protected readonly fileName = signal<string | null>(null);
-  /** Notes exactly as loaded from the file. */
-  protected readonly rawNotes = signal<Note[]>([]);
-  /** The transcribe.py model that made the file, or null for older files that don't say. */
-  protected readonly model = signal<string | null>(null);
+  protected readonly filters = signal<FilterOption[]>([]);
+  protected readonly filter = signal(DEFAULT_FILTER);
+  protected readonly file = signal<File | null>(null);
+  protected readonly result = signal<Transcription | null>(null);
+  protected readonly busy = signal(false);
+  protected readonly elapsed = signal(0);
   protected readonly error = signal<string | null>(null);
-  protected readonly soundOn = signal(true);
 
-  protected readonly modelDefaults = computed(() => defaultFilterSettings(this.model()));
-  protected readonly defaultsLabel = computed(() => defaultsLabel(this.model()));
-  protected readonly filterSettings = signal(defaultFilterSettings(null));
-  protected readonly filtersOn = signal(true);
+  protected readonly synthOn = signal(true);
+  protected readonly originalOn = signal(false);
   protected readonly showRemoved = signal(false);
+  protected readonly listOpen = signal(false);
+  protected readonly dragging = signal(false);
 
-  protected readonly filterResult = computed(() => filterNotes(this.rawNotes(), this.filterSettings()));
+  private readonly audio = new Audio();
+  private audioUrl: string | null = null;
+  private readonly audioDuration = signal(0);
+  /** Ignores responses from requests that a newer upload or filter change replaced. */
+  private requestId = 0;
 
-  /** The notes that are highlighted and played. */
-  protected readonly notes = computed(() =>
-    this.filtersOn() ? this.filterResult().kept : this.rawNotes(),
-  );
-
-  protected readonly listItems = computed<ListItem[]>(() => {
-    const kept: ListItem[] = this.notes().map((note) => ({ note }));
-    if (!this.filtersOn() || !this.showRemoved()) {
-      return kept;
-    }
-    return [...kept, ...this.filterResult().removed].sort(
-      (a, b) => a.note.start - b.note.start || a.note.midi - b.note.midi,
-    );
-  });
-
-  protected readonly hasAmplitude = computed(() =>
-    this.rawNotes().every((note) => note.amplitude !== undefined),
-  );
-
-  protected readonly command = computed(() => {
-    const name = this.fileName() ?? 'audio.json';
-    const audio = name.replace(/(\.raw)?\.json$/i, '') + '.mp3';
-    return transcribeCommand(audio, this.model(), this.filterSettings());
-  });
+  protected readonly notes = computed(() => this.result()?.notes ?? []);
+  protected readonly removed = computed(() => this.result()?.removed ?? []);
+  protected readonly chords = computed<ChordEvent[]>(() => this.result()?.chords ?? []);
 
   protected readonly duration = computed(() =>
-    this.notes().reduce((max, note) => Math.max(max, note.stop), 0),
+    Math.max(this.audioDuration(), ...this.notes().map((n) => n.stop), ...this.removed().map((n) => n.stop), 0),
   );
 
-  /** Notes sounding at the current playback time. */
-  protected readonly activeNotes = computed(() => {
+  private readonly soundingAt = (notes: Note[]) => {
     const t = this.player.time();
-    return this.notes().filter((note) => note.start <= t && t < note.stop);
+    return notes.filter((note) => note.start <= t && t < note.stop);
+  };
+
+  protected readonly activeNotes = computed(() => this.soundingAt(this.notes()), { equal: sameNotes });
+  protected readonly shownRemoved = computed(() => (this.showRemoved() ? this.removed() : []));
+  protected readonly activeRemoved = computed(() => this.soundingAt(this.shownRemoved()), { equal: sameNotes });
+
+  /** The chord whose onset is the latest one at or before the current time. */
+  protected readonly currentChord = computed(() => {
+    const t = this.player.time();
+    let current: ChordEvent | null = null;
+    for (const chord of this.chords()) {
+      if (chord.start <= t + 0.02) {
+        current = chord;
+      }
+    }
+    return current;
   });
 
-  protected readonly activeMidi = computed(() => this.activeNotes().map((note) => note.midi));
+  protected readonly listItems = computed<ListItem[]>(() => {
+    const kept = this.notes().map((note) => ({ note, removed: false }));
+    const dropped = this.shownRemoved().map((note) => ({ note, removed: true }));
+    return [...kept, ...dropped].sort((a, b) => a.note.start - b.note.start || a.note.midi - b.note.midi);
+  });
 
   constructor() {
-    // Sound exactly the highlighted notes; pausing, muting or loading a new file silences them.
+    void this.loadFilters();
+
+    // The piano follows the clock; pausing or muting silences it.
     effect(() => {
-      this.synth.sync(this.player.playing() && this.soundOn() ? this.activeNotes() : []);
+      if (this.player.playing() && this.synthOn()) {
+        this.synth.update(this.notes(), this.player.time());
+      } else {
+        this.synth.silence();
+      }
     });
+
+    // The original recording follows play/pause, and while it plays it drives the clock.
+    effect(() => {
+      const play = this.player.playing() && this.originalOn() && this.audioUrl !== null && this.file() !== null;
+      if (play) {
+        // untracked: the effect re-runs on play/pause and toggles, not on every clock tick.
+        this.audio.currentTime = untracked(() => this.player.time());
+        void this.audio.play().catch(() => this.originalOn.set(false));
+        this.player.setClock(() => this.audio.currentTime);
+      } else {
+        this.audio.pause();
+        this.player.setClock(null);
+      }
+    });
+
+    this.audio.addEventListener('loadedmetadata', () => this.audioDuration.set(this.audio.duration || 0));
+    // Notes can ring on past the end of the recording, so the frame timer takes over from there.
+    this.audio.addEventListener('ended', () => this.player.setClock(null));
+    inject(DestroyRef).onDestroy(() => this.setAudio(null));
   }
 
-  protected async onFileSelected(event: Event): Promise<void> {
+  private async loadFilters(): Promise<void> {
+    try {
+      this.filters.set(await this.api.filters());
+    } catch (err) {
+      this.error.set(this.message(err));
+    }
+  }
+
+  protected onFileSelected(event: Event): void {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
+    if (file) {
+      this.open(file);
+    }
+    input.value = ''; // so that choosing the same file again still fires a change
+  }
+
+  protected onDrag(event: DragEvent, over: boolean): void {
+    event.preventDefault();
+    this.dragging.set(over);
+  }
+
+  protected onDrop(event: DragEvent): void {
+    this.onDrag(event, false);
+    const file = event.dataTransfer?.files[0];
     if (!file) {
       return;
     }
-
-    try {
-      const parsed: unknown = JSON.parse(await file.text());
-      const notesFile = parseNotesFile(parsed);
-      this.rawNotes.set(notesFile.notes);
-      this.model.set(notesFile.model);
-      this.filterSettings.set(defaultFilterSettings(notesFile.model));
-      this.fileName.set(file.name);
-      this.error.set(null);
-      this.player.reset();
-    } catch (err) {
-      this.rawNotes.set([]);
-      this.model.set(null);
-      this.fileName.set(null);
-      this.error.set(err instanceof Error ? err.message : 'Could not read the file');
+    if (/\.(wav|mp3)$/i.test(file.name)) {
+      this.open(file);
+    } else {
+      this.error.set('Drop a .wav or .mp3 file');
     }
   }
 
-  protected togglePlay(): void {
+  private open(file: File): void {
+    this.player.reset();
+    this.result.set(null);
+    this.file.set(file);
+    this.setAudio(file);
+    void this.run();
+  }
+
+  /** The boxes act as a single choice: ticking one selects it, unticking the selected one keeps it. */
+  protected onFilterChange(id: string, event: Event): void {
+    if (id === this.filter()) {
+      (event.target as HTMLInputElement).checked = true;
+      return;
+    }
+    this.filter.set(id);
+    if (this.file()) {
+      void this.run();
+    }
+  }
+
+  /** Transcribes the current file with the current filter. Repeat runs reuse the server's cached notes. */
+  private async run(): Promise<void> {
+    const file = this.file();
+    if (!file) {
+      return;
+    }
+    const id = ++this.requestId;
+    this.busy.set(true);
+    this.error.set(null);
+    this.elapsed.set(0);
+    const started = performance.now();
+    const timer = setInterval(() => this.elapsed.set((performance.now() - started) / 1000), 250);
+    try {
+      const result = await this.api.transcribe(file, this.filter());
+      if (id === this.requestId) {
+        this.result.set(result);
+        await this.synth.load(result.notes);
+      }
+    } catch (err) {
+      if (id === this.requestId) {
+        this.error.set(this.message(err));
+      }
+    } finally {
+      clearInterval(timer);
+      if (id === this.requestId) {
+        this.busy.set(false);
+      }
+    }
+  }
+
+  private setAudio(file: File | null): void {
+    this.audio.pause();
+    if (this.audioUrl) {
+      URL.revokeObjectURL(this.audioUrl);
+    }
+    this.audioUrl = file ? URL.createObjectURL(file) : null;
+    this.audioDuration.set(0);
+    if (this.audioUrl) {
+      this.audio.src = this.audioUrl;
+    } else {
+      this.audio.removeAttribute('src');
+    }
+  }
+
+  protected async togglePlay(): Promise<void> {
     if (this.player.playing()) {
       this.player.pause();
-    } else {
-      this.synth.unlock();
+      return;
+    }
+    await this.synth.unlock();
+    if (this.result()) {
       this.player.play(this.duration());
     }
   }
 
-  protected onSoundToggle(event: Event): void {
-    this.soundOn.set((event.target as HTMLInputElement).checked);
+  /** Space plays or pauses, except where it already does something, such as on a checkbox. */
+  protected onSpace(event: Event): void {
+    const target = event.target as HTMLElement;
+    if (!this.result() || target.closest('button, summary, input:not([type=range])')) {
+      return;
+    }
+    event.preventDefault();
+    void this.togglePlay();
+  }
+
+  protected seek(seconds: number): void {
+    this.player.seek(seconds);
+    if (this.player.playing() && this.originalOn()) {
+      this.audio.currentTime = seconds;
+    }
   }
 
   protected onSeek(event: Event): void {
-    this.player.seek(Number((event.target as HTMLInputElement).value));
+    this.seek(Number((event.target as HTMLInputElement).value));
   }
 
-  protected isPlaying(note: Note): boolean {
-    const t = this.player.time();
-    return note.start <= t && t < note.stop;
+  protected checked(event: Event): boolean {
+    return (event.target as HTMLInputElement).checked;
+  }
+
+  private message(err: unknown): string {
+    return err instanceof Error ? err.message : 'Something went wrong';
   }
 }

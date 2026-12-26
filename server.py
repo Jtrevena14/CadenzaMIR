@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""
+Local web server for the piano checker: upload a .wav/.mp3, get back the notes.
+
+    python server.py            then open http://localhost:8000
+
+POST /api/transcribe?filter=<mode>&name=<file name>   body: the raw audio bytes
+    Runs ByteDance piano transcription (once per distinct file; the raw notes are cached
+    in memory), applies the chosen filter and returns the kept notes, the notes the filter
+    removed, and the chord events.
+GET  /api/filters
+    The filter modes the UI can offer, and whether each one's trained file exists.
+GET  /*
+    The built web app from web/dist/web/browser (run `npm run build` in web/ first).
+    During front-end development, use `npm start` in web/ instead; it proxies /api here.
+"""
+
+import argparse
+import hashlib
+import json
+import mimetypes
+import tempfile
+import threading
+import traceback
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import pretty_midi
+
+from backends import transcribe
+from chords import find_chords
+from pipeline import cnn_model_path, learned_model_path, make_filter, tuned_settings_path
+
+BACKEND = "piano"
+ROOT = Path(__file__).resolve().parent
+STATIC_DIR = ROOT / "web" / "dist" / "web" / "browser"
+MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+AUDIO_TYPES = {".wav", ".mp3"}
+
+# UI choice -> pipeline filter mode, the file it needs, and a label.
+FILTERS = {
+    "cnn": ("cnn", cnn_model_path(BACKEND), "CNN weights"),
+    "learned": ("learned", learned_model_path(BACKEND), "Classifier weights"),
+    "tuned": ("tuned", tuned_settings_path(BACKEND), "Tuned rules"),
+    "none": ("none", None, "No filter (raw ByteDance)"),
+}
+
+_upload_dir = Path(tempfile.mkdtemp(prefix="cadenzamir-"))
+_raw_cache = {}   # sha256 of the audio -> (audio path, raw NoteEvents)
+_filters = {}     # filter mode -> apply function, loaded on first use
+_model_lock = threading.Lock()  # the ByteDance model and the filters are not shared between threads
+
+
+def _note_json(note):
+    return {
+        "pitch": pretty_midi.note_number_to_name(note.midi),
+        "midi": note.midi,
+        "start": round(note.start, 3),
+        "stop": round(note.stop, 3),
+        "amplitude": round(note.amplitude, 3),
+    }
+
+
+def _raw_notes(audio, name):
+    """ByteDance's raw notes for this audio, transcribing it only the first time it is seen."""
+    digest = hashlib.sha256(audio).hexdigest()
+    if digest not in _raw_cache:
+        path = _upload_dir / f"{digest[:16]}{Path(name).suffix.lower()}"
+        path.write_bytes(audio)
+        _raw_cache[digest] = (path, transcribe(path, BACKEND))
+    return _raw_cache[digest]
+
+
+def run_transcription(audio, name, choice):
+    mode, _path, label = FILTERS[choice]
+    with _model_lock:
+        path, raw = _raw_notes(audio, name)
+        if mode not in _filters:
+            _filters[mode] = make_filter(mode, BACKEND)[0]
+        kept = _filters[mode](raw, path)
+
+    kept_keys = {(n.midi, n.start) for n in kept}
+    removed = [n for n in raw if (n.midi, n.start) not in kept_keys]
+    chords = [
+        {"start": round(c.start, 3), "name": c.name, "pitches": [pretty_midi.note_number_to_name(n.midi) for n in c.notes]}
+        for c in find_chords(kept)
+    ]
+    return {
+        "filter": choice,
+        "filterLabel": label,
+        "rawCount": len(raw),
+        "notes": [_note_json(n) for n in kept],
+        "removed": [_note_json(n) for n in removed],
+        "chords": chords,
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "CadenzaMIR"
+
+    def _send_json(self, status, payload):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _error(self, status, message):
+        self._send_json(status, {"error": message})
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path == "/api/filters":
+            self._send_json(HTTPStatus.OK, [
+                {"id": choice, "label": label, "available": path is None or path.exists()}
+                for choice, (_mode, path, label) in FILTERS.items()
+            ])
+            return
+        self._serve_static(url.path)
+
+    def do_POST(self):
+        url = urlparse(self.path)
+        if url.path != "/api/transcribe":
+            self._error(HTTPStatus.NOT_FOUND, "Unknown endpoint")
+            return
+        query = parse_qs(url.query)
+        choice = query.get("filter", ["cnn"])[0]
+        name = Path(query.get("name", ["audio.mp3"])[0]).name
+        if choice not in FILTERS:
+            self._error(HTTPStatus.BAD_REQUEST, f"Unknown filter '{choice}'. Choose from {list(FILTERS)}")
+            return
+        if Path(name).suffix.lower() not in AUDIO_TYPES:
+            self._error(HTTPStatus.BAD_REQUEST, "Upload a .wav or .mp3 file")
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        if not 0 < length <= MAX_UPLOAD_BYTES:
+            self._error(HTTPStatus.BAD_REQUEST, "The file is empty or larger than 200 MB")
+            return
+
+        audio = self.rfile.read(length)
+        try:
+            result = run_transcription(audio, name, choice)
+        except FileNotFoundError as e:
+            self._error(HTTPStatus.CONFLICT, str(e))
+            return
+        except Exception as e:  # report the reason to the UI instead of dropping the connection
+            traceback.print_exc()
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"Transcription failed: {e}")
+            return
+        self._send_json(HTTPStatus.OK, result)
+
+    def _serve_static(self, url_path):
+        if not STATIC_DIR.exists():
+            self._error(HTTPStatus.NOT_FOUND, "Web app not built: run `npm run build` in web/, or use `npm start` there")
+            return
+        target = (STATIC_DIR / url_path.lstrip("/")).resolve()
+        if STATIC_DIR not in target.parents and target != STATIC_DIR:
+            self._error(HTTPStatus.NOT_FOUND, "Not found")
+            return
+        if not target.is_file():
+            target = STATIC_DIR / "index.html"  # single-page app: unknown paths load the app
+        body = target.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt, *args):
+        if "/api/" in self.path:
+            super().log_message(fmt, *args)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("text/css", ".css")
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print(f"CadenzaMIR piano checker on http://localhost:{args.port}  (Ctrl-C to stop)")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

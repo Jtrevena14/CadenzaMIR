@@ -1,11 +1,20 @@
 import { TestBed } from '@angular/core/testing';
 import { App } from './app';
-import { parseNotes, parseNotesFile } from './note';
+import { ApiService, FilterOption } from './api.service';
+import { Note, parseNotes, parseNotesFile } from './note';
+import { keyFor, KEYS } from './piano/keys';
+import { sampleFor, velocityGain } from './synth.service';
 
 describe('App', () => {
   beforeEach(async () => {
+    const filters: FilterOption[] = [
+      { id: 'cnn', label: 'CNN weights', available: true },
+      { id: 'learned', label: 'Classifier weights', available: true },
+      { id: 'tuned', label: 'Tuned rules', available: false },
+    ];
     await TestBed.configureTestingModule({
       imports: [App],
+      providers: [{ provide: ApiService, useValue: { filters: async () => filters } }],
     }).compileComponents();
   });
 
@@ -18,7 +27,7 @@ describe('App', () => {
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('Piano Visualizer');
+    expect(compiled.querySelector('h1')?.textContent).toContain('piano checker');
   });
 
   it('should render all 88 piano keys', () => {
@@ -26,6 +35,17 @@ describe('App', () => {
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelectorAll('.key').length).toBe(88);
+  });
+
+  it('should offer one checkbox per filter, with CNN selected and missing models disabled', async () => {
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const boxes = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>('.model-choice input'),
+    );
+    expect(boxes.map((box) => box.checked)).toEqual([true, false, false]);
+    expect(boxes.map((box) => box.disabled)).toEqual([false, false, true]);
   });
 });
 
@@ -59,5 +79,33 @@ describe('parseNotesFile', () => {
 
   it('rejects anything else', () => {
     expect(() => parseNotesFile({ midi: 60 })).toThrowError('Expected a notes file from transcribe.py --json');
+  });
+});
+
+describe('piano sound', () => {
+  const note = (midi: number, amplitude: number): Note => ({ pitch: '', midi, start: 0, stop: 1, amplitude });
+
+  it('plays quiet notes more softly, using a softer recording', () => {
+    expect(velocityGain(note(60, 0.3))).toBeLessThan(velocityGain(note(60, 0.6)) / 3);
+    expect(sampleFor(note(60, 0.3)).key).toBe('soft/60');
+    expect(sampleFor(note(60, 0.5)).key).toBe('medium/60');
+    expect(sampleFor(note(60, 0.9)).key).toBe('loud/60');
+  });
+
+  it('re-pitches the nearest sample, by a semitone at most', () => {
+    for (const { midi } of KEYS) {
+      expect(Math.abs(12 * Math.log2(sampleFor(note(midi, 0.5)).rate))).toBeLessThan(1.001);
+    }
+    expect(sampleFor(note(61, 0.5)).key).toBe('medium/60');
+  });
+});
+
+describe('keyboard geometry', () => {
+  it('spans the full width and centres black keys on the gap between white keys', () => {
+    expect(keyFor(21)?.left).toBe(0);
+    const last = keyFor(108)!;
+    expect(last.left + last.width).toBeCloseTo(100);
+    const cSharp = keyFor(61)!;
+    expect(cSharp.left + cSharp.width / 2).toBeCloseTo(keyFor(62)!.left);
   });
 });

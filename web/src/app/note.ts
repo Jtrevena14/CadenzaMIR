@@ -8,6 +8,18 @@ export interface Note {
   amplitude?: number;
 }
 
+const DEFAULT_VELOCITY = 0.6;
+
+/** How hard the note was played, 0-1. */
+export function velocity(note: Note): number {
+  return Math.min(1, Math.max(0, note.amplitude ?? DEFAULT_VELOCITY));
+}
+
+/** Velocity stretched over the range real playing uses (about 0.2-0.85), to make differences easy to see. */
+export function loudness(note: Note): number {
+  return Math.min(1, Math.max(0, (velocity(note) - 0.2) / 0.65));
+}
+
 /** A loaded notes file. `model` is the transcribe.py --model that made it, or null for old files. */
 export interface NotesFile {
   model: string | null;
