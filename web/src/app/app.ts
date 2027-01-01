@@ -9,7 +9,9 @@ import { PlayerService } from './player.service';
 import { SynthService } from './synth.service';
 import { SLIDER_STEPS, sliderToThreshold, thresholdToSlider } from './threshold';
 
-const DEFAULT_FILTER = 'cnn';
+const DEFAULT_FILTER = 'aria-amt';
+/** Selected instead when aria-amt isn't installed. */
+const FALLBACK_FILTER = 'cnn';
 
 /** Lets the views skip updates on clock ticks where the same notes are still sounding. */
 const sameNotes = (a: Note[], b: Note[]) => a.length === b.length && a.every((note, i) => note === b[i]);
@@ -33,6 +35,9 @@ export class App {
 
   protected readonly filters = signal<FilterOption[]>([]);
   protected readonly filter = signal(DEFAULT_FILTER);
+  /** Whether to remove drums, bass and vocals before transcribing. On by default if the server can. */
+  protected readonly separate = signal(false);
+  protected readonly separationAvailable = signal(false);
   protected readonly file = signal<File | null>(null);
   protected readonly result = signal<Transcription | null>(null);
   protected readonly busy = signal(false);
@@ -57,6 +62,8 @@ export class App {
   private readonly audioDuration = signal(0);
   /** Ignores responses from requests that a newer upload or filter change replaced. */
   private requestId = 0;
+  /** Settles once the defaults are known, so a file opened right away waits for them. */
+  private readonly ready: Promise<void>;
 
   protected readonly notes = computed(() => this.result()?.notes ?? []);
   protected readonly removed = computed(() => this.result()?.removed ?? []);
@@ -94,7 +101,7 @@ export class App {
   });
 
   constructor() {
-    void this.loadFilters();
+    this.ready = this.loadOptions();
 
     // The piano follows the clock; pausing or muting silences it.
     effect(() => {
@@ -125,9 +132,15 @@ export class App {
     inject(DestroyRef).onDestroy(() => this.setAudio(null));
   }
 
-  private async loadFilters(): Promise<void> {
+  private async loadOptions(): Promise<void> {
     try {
-      this.filters.set(await this.api.filters());
+      const { filters, separationAvailable } = await this.api.options();
+      this.filters.set(filters);
+      if (!filters.find((option) => option.id === this.filter())?.available) {
+        this.filter.set(FALLBACK_FILTER);
+      }
+      this.separationAvailable.set(separationAvailable);
+      this.separate.set(separationAvailable);
     } catch (err) {
       this.error.set(this.message(err));
     }
@@ -180,6 +193,11 @@ export class App {
     }
   }
 
+  protected onSeparate(event: Event): void {
+    this.separate.set(this.checked(event));
+    void this.run();
+  }
+
   protected onThreshold(event: Event): void {
     this.setThreshold(sliderToThreshold(Number((event.target as HTMLInputElement).value)));
   }
@@ -204,7 +222,8 @@ export class App {
     const started = performance.now();
     const timer = setInterval(() => this.elapsed.set((performance.now() - started) / 1000), 250);
     try {
-      const result = await this.api.transcribe(file, this.filter(), this.threshold());
+      await this.ready;
+      const result = await this.api.transcribe(file, this.filter(), this.separate(), this.threshold());
       if (id === this.requestId) {
         this.result.set(result);
         await this.synth.load(result.notes);

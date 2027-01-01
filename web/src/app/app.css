@@ -203,7 +203,8 @@ app-note-roll {
   gap: 6px 16px;
 }
 
-.toggles label {
+.toggles label,
+.separate {
   display: flex;
   align-items: center;
   gap: 5px;

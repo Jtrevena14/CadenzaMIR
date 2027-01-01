@@ -1,6 +1,28 @@
-# CadenzaMIR: project state (2026-12-25)
+# CadenzaMIR: project state (2026-12-26)
 
 A snapshot of where the project stands, to pick up work later without re-deriving context.
+
+## START HERE: Demucs + aria-amt is the web app default (2026-12-26)
+The web app now removes drums, bass and vocals with **Demucs**, then transcribes with **aria-amt**. The owner asked for this after listening tests: on the separated audio of McCoy Tyner, aria-amt was "literally perfect" and picked up none of the double bass; Spain (Chick Corea, loud drums) also worked very well. This replaced the earlier default, ByteDance + CNN, which stays as an option.
+
+- **Switch:** "Remove other instruments", on by default for every file, and applied whichever model is chosen. Users aren't asked whether the file is solo piano.
+- **Model:** `htdemucs` (4 stems); its "other" stem is the piano. Guitar, horns and synths stay in it. The 6-stem model's piano stem lost more of the piano (JazzLick, SatinDoll).
+- **Install:** `T:\demucs` (override with `CADENZA_DEMUCS_HOME`): `venv/` (Python 3.12, torch 2.5.0+cu121, demucs 4.1.0), `hf-home/` (the models), `out/` (stems of the test songs, both models), `separate.py` and `compare_stems.py` (test scripts, not in git).
+- **Code:** `separation.py`, worker `scripts/separation/separate_piano.py`, tests `tests/test_separation.py`. Stems are cached per file in a temporary folder in `T:\demucs`, about 20 MB per minute of audio. It is deleted on Ctrl-C, but if the server is killed a `cadenzamir-*` folder is left behind and can be deleted.
+- **Solo control** (aria-amt on the original, then on the stem; notes matched by pitch and onset within 50 ms):
+
+| Song | Original | Stem | Lost | Gained |
+|---|---|---|---|---|
+| Jesús Molina | 874 | 877 | 7 | 10 |
+| SatinDoll | 259 | 262 | 3 | 6 |
+| 2-5-1 | 27 | 26 | 2 | 1 |
+| JazzLick | 81 | 81 | 0 | 0 |
+| ModernClassical | 87 | 87 | 0 | 0 |
+
+- **Spain:** aria-amt gives 519 notes on the original and 420 on the stem.
+- **Limits:** five short solo clips, and only Molina has many notes below C3 (144 before, 143 after). ByteDance + CNN on stems runs, but its quality hasn't been judged. `transcribe.py` is unchanged: it doesn't use Demucs or aria-amt.
+
+**Next:** listen to more recordings, especially solo pieces with a heavy left hand and bands with guitar or horns. If phantoms remain, combine the models (keep notes both hear, be stricter with the rest). Only if that falls short, retrain: see "Dataset research" below.
 
 ## What it does
 Solo-piano transcription: audio (.wav/.mp3/.m4a) → notes (pitch, start, stop, velocity) → named chords.
@@ -37,10 +59,76 @@ Final test table (`logs/5_evaluate.log`, all test files). The CNN row is from **
 - **Classifier:** gradient boosting won over logistic regression. Keep threshold 0.21.
 - **CNN keep threshold:** 0.05, which is the **lower edge** of the 0.05–0.95 search grid (see Known issues).
 
+## aria-amt: second transcription model (added 2026-12-26)
+[aria-amt](https://github.com/EleutherAI/aria-amt) (EleutherAI) is the Whisper-based seq-to-seq model that made the Aria-MIDI dataset. In the web app it is the "aria-amt (no filter)" button. It is the default, with Demucs removing the bass and drums it would otherwise transcribe.
+
+- **Published note F1 on MAPS** (Aria-MIDI paper, arXiv 2504.15071, Table 7): aria-amt 90.6 (P 91.8, R 89.5); ByteDance 83.1 (P 79.4, R 87.4). Our CNN's 87.1 may use a different selection of MAPS files, so it isn't strictly comparable.
+- **Licence:** the code is Apache-2.0; the weights sit in a Hugging Face dataset repo marked CC BY-NC-SA (non-commercial).
+- **Install:** `T:\aria-amt` (override with `CADENZA_ARIA_HOME`): `repo/` (commit a1ab73f, unmodified), `venv/` (Python 3.12, torch 2.5.0+cu121), `weights/` (447 MB), `out/` (MIDI of the five test songs), `analysis/` (see below). Runs on the GTX 1070 (8 GB); peak use about 2 GB with 5 songs in a batch.
+- **Code:** `aria.py` (runs the worker as a subprocess, reads its MIDI) and `scripts/aria/transcribe_aria.py` (the worker, run with aria-amt's venv; takes `<aria home> <out dir> <audio files...>` and batches several files). `server.py` caches its notes per file until restart. Tests: `tests/test_aria.py`.
+- **Things the worker works around:**
+  - aria-amt's own job runner asserts Linux, so the worker calls its model functions directly in one process.
+  - PyTorch reports bfloat16 on the GTX 1070, which only emulates it, so float32 is forced.
+  - The original code only transcribes the first 20 s of clips under 30 s. The worker adds windows to cover the end.
+  - On pure digital silence the model can loop to 4096 tokens and the window is lost (2-5-1 came back empty). The padding after the end is now -60 dB noise. If a window is still dropped, the server prints "aria-amt warning, some notes may be missing".
+- **Speed:** first run 10 s for 2-5-1, 23 s for SatinDoll; all five songs in one batch took 132 s of model time.
+- **The CNN can't be used on its output:** it was trained on ByteDance's mistakes and needs `onset_strength`, which aria-amt doesn't give.
+
+**Five-song comparison** (CNN at 0.05, before the held-note merge; matched by pitch and onset within 50 ms):
+
+| Song | ByteDance raw | After CNN | aria-amt | CNN-removed notes aria-amt also heard | Heard only by aria-amt |
+|---|---|---|---|---|---|
+| McCoy Tyner | 401 | 297 | 489 | 54 of 104 | 146 |
+| My Foolish Heart | 298 | 228 | 333 | 33 of 70 | 92 |
+| SatinDoll | 383 | 258 | 262 | 18 of 125 | 16 |
+| JazzLick | 89 | 77 | 81 | 3 of 12 | 9 |
+| TigerRag | 796 | 747 | 816 | 15 of 49 | 86 |
+
+Agreement is **not** proof a note is real piano: in a band recording both models may be hearing the bass. On 2-5-1 aria-amt gives 27 notes and clean Dm9, G13, Cmaj9 twice.
+
+**Reusable scripts** in `T:\aria-amt\analysis\` (not in git): `compare.py` (made the table above; args: repo, analysis folder, MIDI folder, file patterns), `diag.py` and `level.py` (the loudness tests below), and `cache/` (ByteDance's raw notes for the test songs).
+
+## Why the CNN removes too many notes on quiet songs (2026-12-26)
+The owner found the CNN removes many true notes on McCoy Tyner's "When Sunny Gets Blue". Diagnosis:
+- The CNN's features use **absolute loudness**. The training average is 0.51 (sd 0.10); the medians are 0.35 for McCoy Tyner and 0.28 for My Foolish Heart.
+- Scaling each song's loudness to the training average, with the same CNN, changes the share of notes removed:
+
+| Song | Now | Loudness scaled |
+|---|---|---|
+| McCoy Tyner | 26% | 15% |
+| My Foolish Heart | 23% | 9% |
+| SatinDoll | 33% | 30% |
+| SweetJazz | 18% | 14% |
+| JazzLick | 13% | 10% |
+| Bill Evans | 8% | 6% |
+| 2-5-1, JazzMelody, Monk | 21%, 26%, 9% | no change |
+| TigerRag (loud) | 6% | 11% (worse) |
+
+- So only boost quiet songs; never turn loud ones down. Raising the spectrogram level (+6 or +13 dB) helped much less.
+- These are removal rates, not accuracy, and the band recordings may include bass notes that were rightly removed.
+- **Not implemented.** Proposed as a "quiet-song boost" test button. Less urgent now that aria-amt is the default.
+- The training data is also narrow: 454,334 notes, 92.8% real, so only about 33,000 phantoms, all from software pianos.
+
+## Dataset research, if we retrain
+The owner's ideal is a large dataset with **both solo piano and piano with other instruments**.
+
+| Dataset | Size | Notes |
+|---|---|---|
+| MAESTRO v3 | ~200 h, real Disklavier, labels within ~3 ms, 101 GB | Main choice for solo piano. CC BY-NC-SA. **ByteDance was trained on it**, so it will make few phantoms there: degrade the audio (noise, reverb, EQ, volume, mp3) before ByteDance hears it. Edwards et al. (arXiv 2402.01424) support this kind of augmentation |
+| SMD v2 | ~4.4 h, real Disklavier, 3.2 GB | Small extra or test set. CC BY-NC-SA |
+| PiJAMA | 200+ h solo jazz | Labels are machine-made (ByteDance), so not ground truth |
+| Aria-MIDI | ~100,000 h | Labels are machine-made (aria-amt); no audio included |
+
+- **Piano with other instruments:** the most practical route is to **mix bass and drum tracks into MAESTRO audio** and label only the piano notes as real. That gives exact labels and any amount of data.
+- **To look into (from memory, not checked):** Slakh2100 (synthesised multi-instrument mixes with separate stems and MIDI), Jazz Trio Database (real piano trios, but machine-made labels), and MUSDB18 or MedleyDB as sources of bass and drum stems.
+- When retraining, also make loudness relative to the recording and extend the threshold search below 0.05. Start with 10-20 h of MAESTRO to check it yields enough phantoms.
+- Build a small hand-corrected test set (5-10 short clips of the owner's recordings) first, or there is no way to tell whether retraining helped.
+- **Open question for the owner:** is the project non-commercial? MAESTRO's licence and aria-amt's weights both depend on it.
+
 ## Current focus: settings that work for most recordings
 **Goal:** keep tweaking the filter and merge settings until one setup is good for most applications.
 
-**Current defaults (chosen by the owner by ear, 2026-12-25, "for now"):** CNN filter, keep threshold **0.05**, held-note merge within **75 ms** only if the second note is under **70%** as loud (the "quiet merge"). Same in the web app and `transcribe.py`.
+**Current defaults (chosen by the owner by ear, 2026-12-25, "for now"):** CNN filter, keep threshold **0.05**, held-note merge within **75 ms** only if the second note is under **70%** as loud (the "quiet merge"). These apply to the CNN option in the web app and to `transcribe.py`; the web app's default is now Demucs + aria-amt.
 
 ### Held-note merge
 - **Problem (owner's observation):** the CNN output often has a second note of the same pitch right after the first, where the recording just sustains. The CNN doesn't create these: ByteDance reports them and the CNN keeps them.
@@ -51,7 +139,7 @@ Final test table (`logs/5_evaluate.log`, all test files). The CNN row is from **
 ### The two CNN buttons in the web app
 | Button | Filter id | Merge rule |
 |---|---|---|
-| CNN weights (default) | `cnn` | the quiet merge: within 75 ms **and** under 70% as loud |
+| CNN weights | `cnn` | the quiet merge: within 75 ms **and** under 70% as loud |
 | CNN, merge all (test) | `cnn-merge-all` | everything within 75 ms (`MERGE_MAX_RATIO` in `server.py`) |
 
 History: merge-all came first and was the default. The quiet merge was added as a test button ("CNN, merge quiet only", `cnn-quiet-merge`), won the listening tests, and became the default. Merge-all stays only for comparison, in the web app only; removal steps are in the comment above `MERGE_MAX_RATIO`.
@@ -76,7 +164,7 @@ History: merge-all came first and was the default. The quiet merge was added as 
 | SweetJazz | 108 | 89 | 82 | 82 |
 | TigerRag | 796 | 747 | 699 | 747 |
 
-"My Foolish Heart" is `My Foolish Heart.mp3`. A second recording, `“My Foolish Heart” Bill Evans.mp3`, was added later and isn't in these numbers.
+"My Foolish Heart" is `My Foolish Heart.mp3`. SatinDoll shows 383 raw notes in the 2026-12-26 tables because those scripts converted the .m4a slightly differently. A second recording, `“My Foolish Heart” Bill Evans.mp3`, was added later and isn't in these numbers.
 
 ### What we know so far
 - **Owner's listening verdict:** on My Foolish Heart the **raw ByteDance notes are perfect**. On most other recordings the raw notes are not very good and need filtering.
@@ -98,14 +186,14 @@ History: merge-all came first and was the default. The quiet merge was added as 
 Run `python server.py`, then open http://localhost:8000. The build is in `web/dist/web/browser`; rebuild with `npm run build` in `web/`. Restart the server after any Python change.
 
 - **`server.py`** (Python standard library only, binds to 127.0.0.1):
-  - `GET /api/filters` lists the filters: cnn, cnn-merge-all, learned, tuned, none, each with whether its model file exists.
-  - `POST /api/transcribe?filter=<id>&name=<file>[&threshold=<0-1>]` takes the raw audio bytes as the body and returns `{filter, filterLabel, threshold, defaultThreshold, rawCount, mergedCount, notes, removed, chords}`. Merged notes count in `mergedCount`, not in `removed`. Accepts .wav, .mp3 and .m4a.
-  - ByteDance runs once per distinct file: the raw notes are cached in memory, keyed by the file's SHA-256, so switching filters is quick.
+  - `GET /api/filters` returns `filters` (aria-amt, cnn, cnn-merge-all, learned, tuned, none, each with whether its model file exists) and `separationAvailable`.
+  - `POST /api/transcribe?filter=<id>&name=<file>[&separate=<0|1>][&threshold=<0-1>]` takes the raw audio bytes as the body and returns `{filter, filterLabel, threshold, defaultThreshold, rawCount, mergedCount, notes, removed, chords}`. Merged notes count in `mergedCount`, not in `removed`. Accepts .wav, .mp3 and .m4a.
+  - ByteDance and aria-amt each run once per distinct file: the raw notes are cached in memory (the file is recognised by its SHA-256), so switching is quick. Choosing aria-amt doesn't run ByteDance.
   - A lock serialises model use across threads.
   - It also serves the built app, and unknown paths fall back to `index.html`.
 - **`audio_files.py`:** the accepted file types. Converts .m4a (the owner's phone voice memos) to a temporary WAV with PyAV (`av` in `requirements.txt`), for both `server.py` and `transcribe.py`.
 - **`web/`** (Angular 22, standalone components, plain CSS), redesigned 2026-12-25 as a dark, Synthesia-style player:
-  - `app.ts/html/css`: file picker and drag and drop, filter buttons (one active at a time, CNN by default), large current-chord display, Play/seek, Space to play or pause, toggles (Piano / Original audio / Removed notes), chord strip, and a collapsible note list with the kept/removed/merged counts.
+  - `app.ts/html/css`: file picker and drag and drop, filter buttons (one active at a time, aria-amt by default, CNN if it isn't installed), the "Remove other instruments" switch, large current-chord display, Play/seek, Space to play or pause, toggles (Piano / Original audio / Removed notes), chord strip, and a collapsible note list with the kept/removed/merged counts.
   - `note-roll/`: canvas with the falling notes, 3 s from top to keys. Brightness, glow and sparks follow loudness; removed notes are red outlines. Sparks are computed from the clock, so pausing and seeking just work.
   - `piano/`: 88 keys. `keys.ts` holds the geometry shared with `note-roll`, so notes and keys line up.
   - `note-list/`: the note rows, rendered only while the list is open.
@@ -115,8 +203,9 @@ Run `python server.py`, then open http://localhost:8000. The build is in `web/di
   - `api.service.ts`: `fetch` wrapper for the two endpoints. `note.ts`: the `Note` type, the response checks and the loudness helpers.
   - `proxy.conf.json`: `npm start` (port 4200) forwards `/api` to port 8000 for front-end development.
 - **Testing done:**
-  - `npx ng test --watch=false`: 15 pass. `python -m unittest discover tests`: 24 pass.
+  - `npx ng test --watch=false`: 18 pass. `python -m unittest discover tests`: 29 pass.
   - Driven in headless Edge with ModernClassical and 2-5-1: playback, pause, seek, Space, filter switching, original audio, and a narrow window. No page errors. Later also the threshold slider during playback (My Foolish Heart) and .m4a loading and playback with the original audio (SatinDoll; its timing matches the browser's decoding exactly).
+- The aria-amt choice was tested through the HTTP API (2-5-1 and SatinDoll).
 - **Not tested yet:** drag and drop, and playback of a long piece in the browser.
 - **Known limit:** `backends.py` ignores the sustain-pedal events ByteDance detects, so heavily pedalled pieces can sound drier than the original.
 
@@ -124,11 +213,16 @@ Run `python server.py`, then open http://localhost:8000. The build is in `web/di
 - Python 3.9 (Microsoft Store build: `pip install` always goes to the user site), torch 2.8 CPU, numpy 1.26.4, scikit-learn 1.6.1. Node 24, Angular CLI 22.2.3.
 - **numpy compatibility:** the classifier was pickled with numpy 2 on AWS. `pipeline.py::_accept_numpy2_random_pickles` lets numpy 1.x load it, and the scores are identical. Don't upgrade numpy to 2: the installed matplotlib, which ByteDance imports, is built against numpy 1.
 
+- **GPU:** GTX 1070, 8 GB. The project's own torch is CPU-only; GPU tools get their own venv on `T:`.
+- **Disk:** C: is nearly full (2.6 GB free); `T:` has about 330 GB. Put installs, caches and temp files on `T:`.
+- Python 3.10 and 3.12 are also installed (`py -3.12`).
+
 ## Repo and git
 - **GitHub:** `Jtrevena14/CadenzaMIR`, working branch `dev`. The local folder is still named `SheetCreator`.
 - **Attribution:** no Claude co-author or attribution lines in commits or PRs.
-- **Committed to `dev`:** everything described here, including the held-note merge, the threshold slider and .m4a support.
-- **Not in git:** the test recording `“My Foolish Heart” Bill Evans.mp3` in `testmp3/`.
+- **Committed to `dev`:** everything up to 2026-12-25, including the held-note merge, the threshold slider and .m4a support.
+- **Not committed yet (2026-12-26):** the aria-amt and Demucs work: `aria.py`, `separation.py`, `scripts/aria/`, `scripts/separation/`, `tests/test_aria.py`, `tests/test_separation.py`, and changes to `server.py`, `web/src/app/`, `README.md` and this file. Commit only when the owner asks.
+- **Not in git:** five test recordings in `testmp3/`: Bill Evans, McCoy Tyner, Thelonious Monk, Chick Corea (Spain) and Jesús Molina.
 - **Kept:** `AWSInfo.md`, the owner's own notes.
 
 ## AWS (for retraining)

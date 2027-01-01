@@ -3,9 +3,9 @@
     <h1>CadenzaMIR <span>piano checker</span></h1>
 
     <fieldset class="model-choice" [disabled]="busy()">
-      <legend>Phantom-note filter</legend>
+      <legend>Model and filter</legend>
       @for (option of filters(); track option.id) {
-        <label [title]="option.available ? '' : 'Trained file missing from models/'">
+        <label [title]="option.available ? '' : 'Not installed: its model file is missing'">
           <input
             type="checkbox"
             [checked]="filter() === option.id"
@@ -16,6 +16,24 @@
         </label>
       }
     </fieldset>
+
+    <label
+      class="separate"
+      [title]="
+        separationAvailable()
+          ? 'Removes drums, bass and vocals before transcribing. Turn it off if a solo recording is missing low notes.'
+          : 'Not installed: Demucs is missing'
+      "
+    >
+      <input
+        type="checkbox"
+        role="switch"
+        [checked]="separate()"
+        [disabled]="busy() || !separationAvailable()"
+        (change)="onSeparate($event)"
+      />
+      Remove other instruments
+    </label>
 
     @if (file(); as f) {
       <span class="file-name" [title]="f.name">{{ f.name }}</span>
@@ -45,7 +63,7 @@
           <strong>Loading piano sounds…</strong>
         } @else {
           <strong>Transcribing… {{ elapsed() | number: '1.0-0' }} s</strong>
-          <span>A new file takes a while. Changing the filter afterwards is quick.</span>
+          <span>The first run with each model takes a while, with other instruments removed or not. After that, switching is quick.</span>
         }
       </div>
     } @else if (!result() && !busy()) {
