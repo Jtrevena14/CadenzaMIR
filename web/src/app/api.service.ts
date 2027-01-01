@@ -9,6 +9,13 @@ export interface FilterOption {
   available: boolean;
 }
 
+/** What this server can do, from GET /api/filters. */
+export interface ServerOptions {
+  filters: FilterOption[];
+  /** Whether Demucs is installed, to remove other instruments before transcribing. */
+  separationAvailable: boolean;
+}
+
 export interface ChordEvent {
   start: number;
   name: string;
@@ -34,12 +41,17 @@ export interface Transcription {
 /** Talks to server.py. In development `npm start` proxies /api to it (proxy.conf.json). */
 @Injectable({ providedIn: 'root' })
 export class ApiService {
-  async filters(): Promise<FilterOption[]> {
-    return (await this.request('/api/filters')) as FilterOption[];
+  async options(): Promise<ServerOptions> {
+    return (await this.request('/api/filters')) as ServerOptions;
   }
 
-  async transcribe(file: File, filter: string, threshold: number | null = null): Promise<Transcription> {
-    const params = new URLSearchParams({ filter, name: file.name });
+  async transcribe(
+    file: File,
+    filter: string,
+    separate: boolean,
+    threshold: number | null = null,
+  ): Promise<Transcription> {
+    const params = new URLSearchParams({ filter, name: file.name, separate: separate ? '1' : '0' });
     if (threshold !== null) {
       params.set('threshold', String(threshold));
     }

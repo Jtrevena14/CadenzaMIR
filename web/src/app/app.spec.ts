@@ -7,15 +7,31 @@ import { sampleFor, velocityGain } from './synth.service';
 import { SLIDER_STEPS, sliderToThreshold, thresholdToSlider } from './threshold';
 
 describe('App', () => {
+  let filters: FilterOption[];
+  const options = { separationAvailable: true };
+  const transcribe = vi.fn(async () => ({ notes: [], removed: [], chords: [], defaultThreshold: null }));
+
+  const render = async () => {
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return fixture;
+  };
+  const inputs = (element: HTMLElement, selector: string) =>
+    Array.from(element.querySelectorAll<HTMLInputElement>(selector));
+
   beforeEach(async () => {
-    const filters: FilterOption[] = [
+    options.separationAvailable = true;
+    transcribe.mockClear();
+    filters = [
+      { id: 'aria-amt', label: 'aria-amt', available: true },
       { id: 'cnn', label: 'CNN weights', available: true },
       { id: 'learned', label: 'Classifier weights', available: true },
       { id: 'tuned', label: 'Tuned rules', available: false },
     ];
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: [{ provide: ApiService, useValue: { filters: async () => filters } }],
+      providers: [{ provide: ApiService, useValue: { options: async () => ({ filters, ...options }), transcribe } }],
     }).compileComponents();
   });
 
@@ -38,15 +54,41 @@ describe('App', () => {
     expect(compiled.querySelectorAll('.key').length).toBe(88);
   });
 
-  it('should offer one checkbox per filter, with CNN selected and missing models disabled', async () => {
-    const fixture = TestBed.createComponent(App);
+  it('should offer one checkbox per filter, with aria-amt selected and missing models disabled', async () => {
+    const boxes = inputs((await render()).nativeElement, '.model-choice input');
+    expect(boxes.map((box) => box.checked)).toEqual([true, false, false, false]);
+    expect(boxes.map((box) => box.disabled)).toEqual([false, false, false, true]);
+  });
+
+  it('should select CNN when aria-amt is not installed', async () => {
+    filters[0].available = false;
+    const boxes = inputs((await render()).nativeElement, '.model-choice input');
+    expect(boxes.map((box) => box.checked)).toEqual([false, true, false, false]);
+  });
+
+  it('should remove other instruments by default, and re-run when switched off', async () => {
+    const fixture = await render();
+    const [box] = inputs(fixture.nativeElement, '.separate input');
+    expect(box.checked).toBe(true);
+
+    const file = new File(['x'], 'song.mp3');
+    const drop = Object.assign(new Event('drop', { bubbles: true, cancelable: true }), {
+      dataTransfer: { files: [file] },
+    });
+    fixture.nativeElement.dispatchEvent(drop);
     await fixture.whenStable();
-    fixture.detectChanges();
-    const boxes = Array.from(
-      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>('.model-choice input'),
-    );
-    expect(boxes.map((box) => box.checked)).toEqual([true, false, false]);
-    expect(boxes.map((box) => box.disabled)).toEqual([false, false, true]);
+    expect(transcribe).toHaveBeenLastCalledWith(file, 'aria-amt', true, null);
+
+    box.click();
+    await fixture.whenStable();
+    expect(transcribe).toHaveBeenLastCalledWith(file, 'aria-amt', false, null);
+  });
+
+  it('should turn the switch off and disable it without Demucs', async () => {
+    options.separationAvailable = false;
+    const [box] = inputs((await render()).nativeElement, '.separate input');
+    expect(box.checked).toBe(false);
+    expect(box.disabled).toBe(true);
   });
 });
 
